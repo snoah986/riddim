@@ -13,7 +13,12 @@ export default defineConfig({
     host: '127.0.0.1',
     port: Number(process.env.YTM_VITE_PORT || 5193),
     strictPort: true,
-    proxy: { '/api': proxy, '/media': proxy },
+    // /mobile.html is the phone app in dev; its helpers (QR reader, service
+    // worker, manifest, icon) come from the backend like in production.
+    proxy: {
+      '/api': proxy, '/media': proxy,
+      '/jsQR.js': proxy, '/mobile-sw.js': proxy, '/mobile-manifest.webmanifest': proxy, '/mobile-icon.svg': proxy,
+    },
   },
   build: { target: 'es2022', outDir: 'dist', emptyOutDir: true },
   envPrefix: ['VITE_', 'TAURI_ENV_'],

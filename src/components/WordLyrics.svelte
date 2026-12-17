@@ -6,11 +6,12 @@
   // straight to CSS custom properties from one requestAnimationFrame loop, so
   // nothing re-renders at 60fps.
   import { onMount, tick, untrack } from 'svelte';
-  import { engine, player, seek, togglePlay } from '../lib/stores/player.svelte.js';
   import { lineAt, progress, GAP_DOTS_SECONDS } from '../lib/lyrics.js';
 
-  /** @type {{ data: any, size?: 'panel' | 'stage' }} */
-  let { data, size = 'panel' } = $props();
+  // The clock and the seek action come from the caller, so the phone app can
+  // use this component with its own player (LyricsPanel passes the desktop's).
+  /** @type {{ data: any, size?: 'panel' | 'stage' | 'phone', clock: () => number, onseek: (seconds: number) => void }} */
+  let { data, size = 'panel', clock, onseek } = $props();
 
   const lines = $derived(data?.lines || []);
   const timed = $derived(data && (data.mode === 'word' || data.mode === 'line'));
@@ -22,8 +23,8 @@
   let lineEls = [];
 
   function now() {
-    const el = engine.el;
-    return el && Number.isFinite(el.currentTime) ? el.currentTime : player.position;
+    const t = clock();
+    return Number.isFinite(t) ? t : 0;
   }
 
   function centre(i, smooth = true) {
@@ -85,9 +86,8 @@
 
   function seekTo(e, t) {
     e.stopPropagation();
-    seek(Math.max(0, t - 0.05));
+    onseek(Math.max(0, t - 0.05));
     userScrolledAt = 0;
-    if (!player.playing) togglePlay();
   }
 
   function lineState(i) {
@@ -188,6 +188,14 @@
   /* Panel size */
   .panel .line { font-size: 21px; }
   .panel { padding: 0 var(--s3); }
+
+  /* Phone size (the phone app's full-screen player) */
+  .phone .line { font-size: 27px; padding: 0.22em 0.3em; }
+  .phone .line.past, .phone .line.future { filter: blur(0.8px); }
+  .phone .line:hover { background: none; }
+  .phone .line .w:hover { text-decoration: none; }
+  .phone .plain p { font-size: 19px; }
+  .phone .pad.top { height: 30%; }
 
   /* Stage size (Now Playing) */
   .stage .line { font-size: clamp(30px, 2.6vw, 56px); padding: 0.22em 0.3em; }

@@ -1,13 +1,20 @@
 <script>
   // Lyrics with loading / empty / error states. Used by the side panel and Now Playing.
   import WordLyrics from './WordLyrics.svelte';
-  import { current } from '../lib/stores/player.svelte.js';
+  import { current, engine, player, seek, togglePlay } from '../lib/stores/player.svelte.js';
   import { lyrics, ensureLyrics, retryLyrics } from '../lib/stores/lyrics.svelte.js';
 
   /** @type {{ size?: 'panel' | 'stage' }} */
   let { size = 'panel' } = $props();
 
   const track = $derived(current());
+
+  // Word fill follows the engine's own clock; tapping a word seeks and plays.
+  const clock = () => (Number.isFinite(engine.el?.currentTime) ? engine.el.currentTime : player.position);
+  function onseek(seconds) {
+    seek(seconds);
+    if (!player.playing) togglePlay();
+  }
   $effect(() => { ensureLyrics(track); });
 
   const data = $derived(lyrics.trackId === track?.videoId ? lyrics.data : null);
@@ -35,7 +42,7 @@
     <div class="state"><p>No lyrics for this song yet.</p></div>
   {:else}
     {#if hint}<span class="hint" title={hint === 'Estimated timing' ? 'Timing is estimated from the song’s rhythm, so it may be slightly off.' : 'These lyrics have no timing, so they don’t follow the song.'}>{hint}</span>{/if}
-    <WordLyrics {data} {size} />
+    <WordLyrics {data} {size} {clock} {onseek} />
   {/if}
 </div>
 

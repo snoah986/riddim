@@ -1,0 +1,44 @@
+<script>
+  // The song menu (also on long-press of any song) and the Play on sheet.
+  import Icon from '../../components/Icon.svelte';
+  import { S, runSheet, closeSheet, setPlayTarget } from '../lib/app.svelte.js';
+
+  const MORE = [
+    ['download', 'download', 'Download this song'],
+    ['phone', 'phone', 'Play on this phone'],
+    ['desktop', 'computer', 'Play on computer'],
+    ['queue', 'plus', 'Add to queue'],
+    ['upnext', 'queue', 'Up next'],
+    ['lyrics', 'lyrics', 'Lyrics'],
+  ];
+  function pick(target) { closeSheet(); setPlayTarget(target); }
+</script>
+
+{#if S.sheet}
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="sheet-scrim" onclick={closeSheet}></div>
+  {#if S.sheet === 'more'}
+    <div class="sheet" role="menu">
+      <div class="handle"></div>
+      {#if S.sheetTrack}<p class="sheet-title ellipsis">{S.sheetTrack.title}</p>{/if}
+      {#each MORE as [action, icon, label]}
+        {#if action !== 'desktop' || S.token}
+          <button class="sheet-row" role="menuitem" onclick={() => runSheet(action)}><Icon name={icon} size={21} /><span class="grow">{label}</span></button>
+        {/if}
+      {/each}
+    </div>
+  {:else if S.sheet === 'device'}
+    <div class="sheet" role="dialog" aria-label="Play on">
+      <div class="handle"></div>
+      <p class="sheet-title">Play on</p>
+      <button class="sheet-row" class:active={S.playTarget === 'phone'} role="menuitemradio" aria-checked={S.playTarget === 'phone'} onclick={() => pick('phone')}>
+        <Icon name="phone" size={22} /><span class="grow">This phone</span>{#if S.playTarget === 'phone'}<Icon name="check" size={20} stroke={2.6} />{/if}
+      </button>
+      {#if S.token}
+        <button class="sheet-row" class:active={S.playTarget === 'desktop'} role="menuitemradio" aria-checked={S.playTarget === 'desktop'} onclick={() => pick('desktop')}>
+          <Icon name="computer" size={22} /><span class="grow">Computer</span>{#if S.playTarget === 'desktop'}<Icon name="check" size={20} stroke={2.6} />{/if}
+        </button>
+      {/if}
+    </div>
+  {/if}
+{/if}
