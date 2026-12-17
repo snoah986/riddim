@@ -6,6 +6,7 @@
   import ScrubBar from './ScrubBar.svelte';
   import LyricsPanel from './LyricsPanel.svelte';
   import Theatre from './Theatre.svelte';
+  import BackdropVideo from './BackdropVideo.svelte';
   import {
     player, current, togglePlay, next, previous, toggleShuffle, cycleRepeat, toggleLike,
   } from '../lib/stores/player.svelte.js';
@@ -72,6 +73,8 @@
     {#key track.videoId}
       <img class="bg" class:sharp={np.layout === 'cinematic'} src={art(track.thumbnail, 1200)} alt="" />
     {/key}
+    <!-- The song's music video over the cover, once it's playing in step. -->
+    <BackdropVideo soft={np.layout !== 'cinematic'} />
   {/if}
   <div class="shade"></div>
 

@@ -28,6 +28,7 @@ export const prefs = $state({
   uiScale: saved.uiScale || 1,             // 0.9 | 1 | 1.1 | 1.2
   living: saved.living ?? false,
   pulse: saved.pulse ?? true,
+  videoBackdrop: saved.videoBackdrop ?? true,
   closeToTray: saved.closeToTray ?? true,
 });
 

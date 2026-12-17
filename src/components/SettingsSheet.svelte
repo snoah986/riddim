@@ -109,6 +109,10 @@
           <div><strong>Beat pulse</strong><small>The background breathes with the bass.</small></div>
           {@render toggle(prefs.pulse, (v) => setPref('pulse', v), 'Beat pulse')}
         </div>
+        <div class="item">
+          <div><strong>Video backdrop</strong><small>The song’s music video plays softly behind the colour wash.</small></div>
+          {@render toggle(prefs.videoBackdrop, (v) => setPref('videoBackdrop', v), 'Video backdrop')}
+        </div>
 
       {:else if settingsUi.tab === 'downloads'}
         <h3>Downloads</h3>
