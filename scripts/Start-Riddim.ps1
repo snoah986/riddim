@@ -86,6 +86,17 @@ if (-not (Test-Path $pyStamp) -or (Get-Content $pyStamp) -ne (Hash $req)) {
 
 # 4. Run. The desktop shell starts the backend with this Python.
 $env:RIDDIM_PYTHON = $venvPy
+# A previous run that didn't shut down cleanly can leave the dev server (5193)
+# or backend (5178) holding its port. Stop only processes listening on those ports.
+foreach ($port in 5193, 5178) {
+    try {
+        Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction Stop |
+            Select-Object -ExpandProperty OwningProcess -Unique |
+            ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
+    } catch { }
+}
+Get-Process riddim -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
 Write-Host 'Starting Riddim...'
 npm run tauri dev
 $code = $LASTEXITCODE
