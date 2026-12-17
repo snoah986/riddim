@@ -7,6 +7,7 @@
   import { toast, openMenu } from '../lib/stores/ui.svelte.js';
   import { trackMenu } from '../lib/menus.js';
   import { art, toTrack } from '../lib/format.js';
+  import { openAlbum, openArtist, openPlaylist } from '../lib/nav.js';
 
   const tabs = $derived([
     ['all', 'All'], ['songs', 'Songs'], ['albums', 'Albums'], ['artists', 'Artists'], ['playlists', 'Playlists'], ['soundcloud', 'SoundCloud'],
@@ -18,7 +19,14 @@
   const topTrack = $derived(top?.type === 'song' ? toTrack(top) : null);
 
   function playFrom(list, i) { playQueue(list, i); }
-  function openItem(item) { toast(`${item.type[0].toUpperCase() + item.type.slice(1)} pages arrive in Stage 2`); }
+  function openItem(item) {
+    if (!item) return;
+    if (item.type === 'album') openAlbum({ id: item.id, title: item.title, artist: item.artist });
+    else if (item.type === 'artist') openArtist({ id: item.id, name: item.title });
+    else if (item.type === 'playlist') openPlaylist(item.id);
+    else if (item.type === 'song') { const t = toTrack(item); if (t) playTrack(t); }
+    else toast('That item can’t be opened yet.');
+  }
 </script>
 
 <div class="page">

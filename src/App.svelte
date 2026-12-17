@@ -7,11 +7,17 @@
   import SidePanel from './components/SidePanel.svelte';
   import ContextMenu from './components/ContextMenu.svelte';
   import Toasts from './components/Toasts.svelte';
+  import PlaylistDialog from './components/PlaylistDialog.svelte';
   import Welcome from './pages/Welcome.svelte';
   import Home from './pages/Home.svelte';
   import Search from './pages/Search.svelte';
+  import Library from './pages/Library.svelte';
+  import Album from './pages/Album.svelte';
+  import Playlist from './pages/Playlist.svelte';
+  import Artist from './pages/Artist.svelte';
   import Soon from './pages/Soon.svelte';
   import { session, boot } from './lib/stores/session.svelte.js';
+  import { loadPlaylists, loadFavoriteArtists } from './lib/stores/library.svelte.js';
   import { ui, go, goBack, goForward, togglePanel } from './lib/stores/ui.svelte.js';
   import {
     player, togglePlay, next, previous, seekBy, setVolume, toggleMute,
@@ -33,7 +39,13 @@
     return () => unlisten?.();
   });
 
-  $effect(() => { if (session.authenticated) loadLikes(); });
+  $effect(() => {
+    if (session.authenticated) {
+      loadLikes();
+      loadFavoriteArtists();
+    }
+    loadPlaylists();
+  });
 
   // Responsive defaults from the spec: rail under 1280px, panel overlays under 2400px.
   let userCollapsed = null;
@@ -106,11 +118,14 @@
     <div class="titlebar-area"><TitleBar /></div>
     <div class="side"><Sidebar /></div>
     <main class="main scroll" bind:this={scroller} data-page-scroll>
-      {#key ui.route.name}
+      {#key ui.route}
         <div class="route">
           {#if ui.route.name === 'home'}<Home />
           {:else if ui.route.name === 'search'}<Search />
-          {:else if ui.route.name === 'library'}<Soon title="Library" icon="library" stage={2} text="Your playlists, albums, artists and Liked songs, in one grid with filter chips." />
+          {:else if ui.route.name === 'library'}<Library />
+          {:else if ui.route.name === 'album'}<Album params={ui.route.params} />
+          {:else if ui.route.name === 'playlist'}<Playlist params={ui.route.params} />
+          {:else if ui.route.name === 'artist'}<Artist params={ui.route.params} />
           {:else if ui.route.name === 'downloads'}<Soon title="Downloads" icon="download" stage={4} text="Every song saved on this PC, with format, size and storage used. Songs are already being saved as you play them." />
           {:else if ui.route.name === 'settings'}<Soon title="Settings" icon="settings" stage={4} text="Appearance, Playback & Sound, Account, Phone & Remote, Downloads and more." />
           {/if}
@@ -124,6 +139,7 @@
 {/if}
 
 <ContextMenu />
+<PlaylistDialog />
 <Toasts />
 
 <style>

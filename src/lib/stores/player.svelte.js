@@ -79,6 +79,22 @@ export async function playQueue(tracks, startIndex = 0) {
 
 export async function playTrack(track) { await playQueue([track], 0); }
 
+/** Play a list in a fresh random order without changing the shuffle preference. */
+export async function playShuffled(tracks) {
+  const list = tracks.filter(Boolean);
+  if (!list.length) return;
+  const shuffled = [...list];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+  player.original = null;
+  player.queue = shuffled;
+  player.index = 0;
+  if (player.shuffle) shuffleRest();
+  await loadCurrent();
+}
+
 async function loadCurrent({ autoplay = true } = {}) {
   const track = current();
   if (!track) return;

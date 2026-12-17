@@ -1,0 +1,129 @@
+<script>
+  // Square / circle / 16:9 glass card with an album-tinted glow on hover.
+  // Single click opens (after a short delay when double-click also plays),
+  // double-click plays, right-click opens the context menu.
+  import Icon from './Icon.svelte';
+  import { openMenu } from '../lib/stores/ui.svelte.js';
+  import { art } from '../lib/format.js';
+  import { extractPalette } from '../lib/color/palette.js';
+
+  let {
+    title = '', subtitle = '', image = null, round = false, wide = false,
+    onopen = null, onplay = null, menu = null, playing = false, playTitle = 'Play',
+  } = $props();
+
+  let tint = $state(null);
+  let requesting = false;
+  const tintCache = new Map();
+  let clickTimer = null;
+
+  function hexToRgb(h) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(h || '');
+    if (!m) return null;
+    const n = parseInt(m[1], 16);
+    return `${(n >> 16) & 255} ${(n >> 8) & 255} ${n & 255}`;
+  }
+
+  async function ensureTint() {
+    if (tint || !image || requesting) return;
+    if (tintCache.has(image)) { tint = tintCache.get(image); return; }
+    requesting = true;
+    try {
+      const p = await extractPalette(art(image, 160));
+      const rgb = hexToRgb(p?.accent);
+      if (rgb) tintCache.set(image, rgb);
+      if (rgb) tint = rgb;
+    } catch { /* cross-origin or offline art: fall back to the live accent */ }
+    finally { requesting = false; }
+  }
+
+  function open() {
+    if (!onopen) { onplay?.(); return; }
+    if (!onplay) { onopen(); return; }
+    clearTimeout(clickTimer);
+    clickTimer = setTimeout(() => { clickTimer = null; onopen(); }, 220);
+  }
+  function dbl(e) {
+    e.stopPropagation();
+    clearTimeout(clickTimer);
+    clickTimer = null;
+    if (onopen && onplay) onplay();
+    else onopen?.();
+  }
+  function key(e) {
+    if (e.key === 'Enter') { clearTimeout(clickTimer); clickTimer = null; onopen ? onopen() : onplay?.(); }
+    else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { if (menu) openMenu(e, menu()); }
+    else if (e.key === ' ' && onplay) { e.preventDefault(); onplay(); }
+  }
+  function context(e) { if (menu) openMenu(e, menu()); }
+</script>
+
+<div
+  class="card"
+  class:round
+  class:wide
+  role="button"
+  tabindex="0"
+  style:--card-rgb={tint || 'var(--accent-rgb)'}
+  onclick={open}
+  ondblclick={dbl}
+  onpointerenter={ensureTint}
+  onkeydown={key}
+  oncontextmenu={context}
+>
+  <div class="art">
+    {#if image}
+      <img src={art(image, 360)} alt="" loading="lazy" draggable="false" />
+    {:else}
+      <span class="ph"><Icon name={round ? 'user' : 'music'} size={26} /></span>
+    {/if}
+    {#if onplay}
+      <button class="playbtn" aria-label={playTitle} title={playTitle} tabindex="-1"
+              onclick={(e) => { e.stopPropagation(); clearTimeout(clickTimer); clickTimer = null; onplay(); }}>
+        <Icon name={playing ? 'pause' : 'play'} size={20} />
+      </button>
+    {/if}
+  </div>
+  {#if title}
+    <div class="text">
+      <span class="t ellipsis">{title}</span>
+      {#if subtitle}<span class="s ellipsis">{subtitle}</span>{/if}
+    </div>
+  {/if}
+</div>
+
+<style>
+  .card { display: grid; gap: var(--s2); text-align: left; min-width: 0; cursor: default; border-radius: var(--r-card); }
+  .art {
+    position: relative; aspect-ratio: 1; border-radius: var(--r-card); overflow: hidden;
+    background: rgb(255 255 255 / 0.05);
+    border: 1px solid var(--glass-line);
+    transition: transform var(--t-page) var(--ease-spring), box-shadow var(--t-page) var(--ease-out), border-color var(--t-fast);
+  }
+  .round .art { border-radius: 50%; }
+  .wide .art { aspect-ratio: 16 / 9; }
+  .art img { width: 100%; height: 100%; object-fit: cover; }
+  .ph { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-3); }
+  .card:hover .art, .card:focus-visible .art {
+    transform: translateY(-4px);
+    border-color: rgb(var(--card-rgb) / 0.35);
+    box-shadow: 0 18px 40px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(var(--card-rgb) / 0.3), 0 10px 46px rgb(var(--card-rgb) / 0.34);
+  }
+  .card:focus-visible { outline: none; }
+  .card:focus-visible .t { color: var(--accent); }
+  .playbtn {
+    position: absolute; right: var(--s3); bottom: var(--s4);
+    width: 46px; height: 46px; border-radius: 50%;
+    display: grid; place-items: center;
+    background: var(--accent); color: var(--accent-ink);
+    box-shadow: 0 10px 26px rgb(var(--card-rgb) / 0.4), 0 4px 12px rgb(0 0 0 / 0.45);
+    opacity: 0; transform: translateY(8px) scale(0.92);
+    transition: opacity var(--t-fast), transform var(--t-page) var(--ease-spring);
+  }
+  .card:hover .playbtn, .card:focus-within .playbtn { opacity: 1; transform: none; }
+  .playbtn:hover { filter: brightness(1.08); }
+  .playbtn:active { transform: scale(0.94); }
+  .text { display: grid; min-width: 0; gap: 1px; }
+  .t { font-weight: 600; font-size: 14px; }
+  .s { font-size: 13px; color: var(--text-2); }
+</style>

@@ -1,7 +1,8 @@
-// Right-click menus. Items that belong to later stages say so instead of
-// silently doing nothing.
+// Right-click menus for tracks, cards and sidebar items.
 import { playNext, addToQueue, playTrack, toggleLike, player } from './stores/player.svelte.js';
 import { toast } from './stores/ui.svelte.js';
+import { playlistSubmenuItems } from './stores/library.svelte.js';
+import { openArtist, openAlbum } from './nav.js';
 
 export function trackMenu(track, { inPlayer = false } = {}) {
   const liked = player.liked.has(track.videoId);
@@ -12,11 +13,11 @@ export function trackMenu(track, { inPlayer = false } = {}) {
     !inPlayer && { label: 'Add to queue', icon: 'plus', run: () => addToQueue(track) },
     !inPlayer && { divider: true },
     isYouTube && { label: liked ? 'Remove from Liked' : 'Like', icon: 'heart', run: () => toggleLike(track) },
-    { label: 'Add to playlist…', icon: 'library', run: () => toast('Playlists arrive in Stage 2') },
+    isYouTube && { label: 'Add to playlist', icon: 'library', submenu: () => playlistSubmenuItems(track) },
     isYouTube && { label: 'Saved automatically when played', icon: 'download', disabled: true },
     { divider: true },
-    track.artist && { label: 'Go to artist', icon: 'user', run: () => toast('Artist pages arrive in Stage 2') },
-    track.album && { label: 'Go to album', icon: 'album', run: () => toast('Album pages arrive in Stage 2') },
+    track.artist && { label: 'Go to artist', icon: 'user', run: () => openArtist({ id: track.artistId, name: track.artist }) },
+    track.album && { label: 'Go to album', icon: 'album', run: () => openAlbum({ id: track.albumId, title: track.album, artist: track.artist }) },
     { label: 'Copy link', icon: 'link', run: () => copyLink(track) },
   ].filter(Boolean);
 }
