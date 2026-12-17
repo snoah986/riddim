@@ -11,6 +11,7 @@ export const TABS = [
   { id: 'appearance', label: 'Appearance' },
   { id: 'downloads', label: 'Downloads' },
   { id: 'phone', label: 'Phone & Remote' },
+  { id: 'party', label: 'Party' },
   { id: 'account', label: 'Account' },
   { id: 'window', label: 'Window' },
   { id: 'about', label: 'About' },

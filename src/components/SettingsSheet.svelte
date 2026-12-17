@@ -13,6 +13,7 @@
   import { go, toast } from '../lib/stores/ui.svelte.js';
   import { post } from '../lib/api.js';
   import { bytes } from '../lib/format.js';
+  import { party, setPartyMode } from '../lib/stores/party.svelte.js';
 
   const version = '0.1.0';
   const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -36,7 +37,7 @@
     ['Space', 'Play / pause'], ['← →', 'Back / forward 5s (Shift: 15s)'], ['Ctrl ← →', 'Previous / next'],
     ['↑ ↓', 'Volume'], ['M', 'Mute'], ['S', 'Shuffle'], ['R', 'Repeat'], ['L', 'Like'],
     ['Q', 'Queue'], ['Y', 'Lyrics'], ['F', 'Now Playing'], ['T', 'Theatre'], ['V', 'Now Playing layout'],
-    ['Ctrl K or /', 'Search'], ['Ctrl B', 'Collapse sidebar'], ['Alt ← →', 'Back / forward'],
+    ['Ctrl K or /', 'Search'], ['Ctrl B', 'Collapse sidebar'], ['Ctrl Shift P', 'Party mode'], ['Alt ← →', 'Back / forward'],
   ];
 </script>
 
@@ -141,6 +142,20 @@
         <h3>Phone &amp; Remote</h3>
         <p class="note">Pair your phone to control Riddim. Nothing is reachable from the internet until you turn this on.</p>
         <PhoneControls />
+
+      {:else if settingsUi.tab === 'party'}
+        <h3>Party</h3>
+        <div class="item">
+          <div><strong>Party mode</strong><small>Adds a Party page and a Party pill on the player so friends can request songs from their phones. Off: nothing party-related shows.</small></div>
+          {@render toggle(party.enabled, setPartyMode, 'Party mode')}
+        </div>
+        {#if party.enabled}
+          <div class="item">
+            <div><strong>{party.room ? `Party ${party.room.code} is on` : 'No party running'}</strong><small>Codes, guests, requests and rules live on the Party page.</small></div>
+            <button class="btn-pill btn-glass" onclick={() => { closeSettings(); go('party'); }}>Open Party page</button>
+          </div>
+        {/if}
+        <p class="note">Shortcut: Ctrl + Shift + P. Turning Party mode off ends a running party.</p>
 
       {:else if settingsUi.tab === 'account'}
         <h3>Account</h3>

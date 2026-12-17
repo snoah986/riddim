@@ -1,8 +1,9 @@
 <script>
   import Icon from './Icon.svelte';
   import { session, signOut, showWelcome } from '../lib/stores/session.svelte.js';
-  import { toast, go } from '../lib/stores/ui.svelte.js';
+  import { go } from '../lib/stores/ui.svelte.js';
   import { openSettings } from '../lib/stores/settings.svelte.js';
+  import { party, setPartyMode } from '../lib/stores/party.svelte.js';
 
   let open = $state(false);
   let confirming = $state(false);
@@ -29,7 +30,11 @@
         <small>{session.authenticated ? 'Connected to YouTube' : 'YouTube not connected'}</small>
       </div>
       <button role="menuitem" onclick={() => { go('profile'); close(); }}><Icon name="user" size={18} />Profile</button>
-      <button role="menuitem" onclick={() => { toast('Party mode arrives in Stage 6'); close(); }}><Icon name="party" size={18} />Party mode<kbd>Ctrl ⇧ P</kbd></button>
+      <button role="menuitemcheckbox" aria-checked={party.enabled} onclick={() => { setPartyMode(!party.enabled); close(); }}>
+        <Icon name="party" size={18} />Party mode
+        <span class="mini-switch" class:on={party.enabled} aria-hidden="true"><span></span></span>
+        <kbd>Ctrl ⇧ P</kbd>
+      </button>
       <button role="menuitem" onclick={() => { openSettings(); close(); }}><Icon name="settings" size={18} />Settings</button>
       <hr />
       {#if session.authenticated}
@@ -75,13 +80,17 @@
   @keyframes pop { from { opacity: 0; transform: scale(0.94) translateY(-4px); } }
   .who { display: grid; padding: var(--s3); gap: 2px; }
   .who small { color: var(--text-3); font-size: var(--fs-caption); }
-  [role='menuitem'] {
+  [role='menuitem'], [role='menuitemcheckbox'] {
     display: flex; align-items: center; gap: var(--s3);
     padding: var(--s2) var(--s3); height: 40px; border-radius: 12px;
     color: var(--text-2); font-size: 14px; text-align: left;
   }
-  [role='menuitem']:hover { background: rgb(255 255 255 / 0.08); color: var(--text-1); }
-  kbd { margin-left: auto; font: 600 11px var(--font); color: var(--text-3); }
+  [role='menuitem']:hover, [role='menuitemcheckbox']:hover { background: rgb(255 255 255 / 0.08); color: var(--text-1); }
+  .mini-switch { margin-left: auto; width: 28px; height: 16px; border-radius: 999px; background: rgb(255 255 255 / 0.16); position: relative; transition: background var(--t-fast); }
+  .mini-switch span { position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: transform var(--t-fast) var(--ease-spring); }
+  .mini-switch.on { background: var(--accent); }
+  .mini-switch.on span { transform: translateX(12px); }
+  kbd { font: 600 11px var(--font); color: var(--text-3); }
   hr { border: 0; border-top: 1px solid var(--glass-line); margin: var(--s1) var(--s2); }
   .confirm { padding: var(--s3); display: grid; gap: var(--s3); }
   .confirm p { margin: 0; font-size: 14px; color: var(--text-2); }

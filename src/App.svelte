@@ -19,6 +19,9 @@
   import SettingsSheet from './components/SettingsSheet.svelte';
   import Downloads from './pages/Downloads.svelte';
   import Profile from './pages/Profile.svelte';
+  import Party from './pages/Party.svelte';
+  import PartyConfirm from './components/PartyConfirm.svelte';
+  import { party, togglePartyMode, initParty, onTrackChange } from './lib/stores/party.svelte.js';
   import { settingsUi, openSettings, prefs } from './lib/stores/settings.svelte.js';
   import { np, toggleNowPlaying, toggleTheatre } from './lib/stores/nowplaying.svelte.js';
   import { session, boot } from './lib/stores/session.svelte.js';
@@ -39,6 +42,7 @@
 
   onMount(() => {
     boot();
+    initParty();
     // Tray menu (Tauri): Play / pause, Next, Previous.
     if (!('__TAURI_INTERNALS__' in window)) return;
     let unlisten;
@@ -48,6 +52,17 @@
       else if (e.payload === 'previous') previous();
     })).then((fn) => (unlisten = fn));
     return () => unlisten?.();
+  });
+
+  // Party mode: tell the room as soon as the song changes.
+  $effect(() => {
+    void player.queue[player.index]?.videoId;
+    untrack(onTrackChange);
+  });
+
+  // The Party page only exists in Party mode.
+  $effect(() => {
+    if (ui.route.name === 'party' && !party.enabled) untrack(() => go('home'));
   });
 
   $effect(() => {
@@ -83,6 +98,7 @@
     if (session.phase !== 'app') return;
     const k = e.key;
     const ctrl = e.ctrlKey || e.metaKey;
+    if (ctrl && e.shiftKey && k.toLowerCase() === 'p') { e.preventDefault(); togglePartyMode(); return; }
     if (ctrl && k === ',') { e.preventDefault(); openSettings(); return; }
     if (ctrl && k.toLowerCase() === 'k') { e.preventDefault(); document.querySelector('[data-search-input]')?.focus(); return; }
     if (ctrl && k.toLowerCase() === 'b') { e.preventDefault(); ui.sidebarCollapsed = !ui.sidebarCollapsed; userCollapsed = ui.sidebarCollapsed; return; }
@@ -142,6 +158,7 @@
           {:else if ui.route.name === 'artist'}<Artist params={ui.route.params} />
           {:else if ui.route.name === 'downloads'}<Downloads />
           {:else if ui.route.name === 'profile'}<Profile />
+          {:else if ui.route.name === 'party' && party.enabled}<Party />
           {/if}
         </div>
       {/key}
@@ -152,6 +169,7 @@
   {#if np.open && session.phase === 'app'}<NowPlaying />{/if}
   {#if session.phase === 'welcome'}<Welcome />{/if}
   {#if settingsUi.open}<SettingsSheet />{/if}
+  {#if party.confirmOff}<PartyConfirm />{/if}
 {/if}
 
 <ContextMenu />

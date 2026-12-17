@@ -11,6 +11,8 @@
   import { art } from '../lib/format.js';
   import { openNowPlaying } from '../lib/stores/nowplaying.svelte.js';
   import { sound } from '../lib/stores/sound.svelte.js';
+  import PartyPill from './PartyPill.svelte';
+  import { party } from '../lib/stores/party.svelte.js';
 
   const track = $derived(current());
   const liked = $derived(track ? player.liked.has(track.videoId) : false);
@@ -62,6 +64,7 @@
 
   <!-- Tools -->
   <div class="tools">
+    {#if party.enabled}<PartyPill />{/if}
     <div class="sound-wrap">
       <button class="icon-btn" class:on={soundOpen || sound.eq || sound.levelling || sound.rate !== 1 || !!sound.sleep.mode} onclick={(e) => { e.stopPropagation(); soundOpen = !soundOpen; }} aria-label="Sound" title="Sound"><Icon name="sound" size={18} /></button>
       {#if soundOpen}
