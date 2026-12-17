@@ -47,6 +47,11 @@
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     grid: '<rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/>',
     rows: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+    computer: '<rect x="3" y="4.5" width="18" height="12" rx="2.5"/><path d="M8 20h8M12 16.5V20"/>',
+    qr: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><path d="M14 14h2.5v2.5H14zM19.5 14v2M14 19.5h6"/>',
+    unlink: '<path d="m15 7 2-2a3.5 3.5 0 0 1 5 5l-2 2"/><path d="m9 17-2 2a3.5 3.5 0 0 1-5-5l2-2"/><path d="M4 4l16 16"/>',
+    grip: '<path d="M8 7h8M8 12h8M8 17h8"/>',
+    install: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M12 7v7m0 0-2.5-2.5M12 14l2.5-2.5"/>',
   };
   const FILLED = new Set(['play', 'pause', 'next', 'prev']);
   const solid = $derived(fill || FILLED.has(name));

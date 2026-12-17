@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:mobile": "vite build --config vite.mobile.config.js",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./jsconfig.json",
     "tauri": "tauri"
@@ -15,7 +16,8 @@
     "@tauri-apps/cli": "^2.13.1",
     "svelte": "^5.61.1",
     "svelte-check": "^4.8.1",
-    "vite": "^7.3.8"
+    "vite": "^7.3.8",
+    "vite-plugin-singlefile": "^2.3.4"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.2",

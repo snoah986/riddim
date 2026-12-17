@@ -1,0 +1,137 @@
+/* Phone layer on top of the desktop tokens (tokens.css) and base (global.css).
+   Same OLED black, glass, album tint and Inter Display; phone rhythm: 44px
+   touch targets, safe-area insets, momentum scrolling, no selectable chrome. */
+
+:root {
+  --safe-top: max(env(safe-area-inset-top), 12px);
+  --safe-bottom: max(env(safe-area-inset-bottom), 8px);
+  --tab-h: 58px;
+  --mini-h: 64px;
+  --m-pad: 16px;
+  color-scheme: dark;
+}
+
+[hidden] { display: none !important; }
+
+html, body {
+  height: 100%;
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
+body { height: 100svh; }
+#app { height: 100svh; }
+button { cursor: pointer; touch-action: manipulation; }
+h1, h2, h3, p { margin: 0; }
+img { -webkit-touch-callout: none; }
+
+.m-scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.m-scroll::-webkit-scrollbar { display: none; }
+
+/* Screen header: big Inter Display title, round glass buttons. */
+.m-head {
+  display: flex; align-items: flex-end; justify-content: space-between; gap: 10px;
+  padding: calc(var(--safe-top) + 10px) var(--m-pad) 10px;
+}
+.m-head h1 { font-size: 32px; font-weight: 750; letter-spacing: -0.035em; line-height: 1.05; font-variation-settings: var(--display); }
+.m-head small { display: block; margin-bottom: 4px; color: var(--text-3); font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+.m-actions { display: flex; gap: 6px; }
+
+.round {
+  display: inline-grid; place-items: center;
+  width: 44px; height: 44px; border-radius: 50%;
+  background: var(--glass); border: 1px solid var(--glass-line);
+  color: var(--text-1);
+  transition: transform var(--t-fast) var(--ease-out), background var(--t-fast);
+}
+.round:active { transform: scale(0.92); background: var(--glass-hover); }
+.round.on { color: var(--accent); }
+
+.pill {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 44px; padding: 0 18px; border-radius: var(--r-pill);
+  font-weight: 650; font-size: 15px;
+  background: var(--glass-strong); border: 1px solid var(--glass-line);
+  transition: transform var(--t-fast) var(--ease-out), filter var(--t-fast);
+}
+.pill:active { transform: scale(0.97); }
+.pill.accent { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.pill.danger { color: var(--danger); }
+.pill:disabled { opacity: 0.5; }
+
+.section-title { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; margin: 22px 0 10px; font-variation-settings: var(--display); }
+
+.chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 2px 0 6px; }
+.chips::-webkit-scrollbar { display: none; }
+.chip {
+  flex: none; height: 36px; padding: 0 16px; border-radius: var(--r-pill);
+  background: var(--glass); border: 1px solid var(--glass-line); color: var(--text-2);
+  font-size: 14px; font-weight: 600;
+}
+.chip.active { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; border-radius: var(--r-pill); background: var(--glass); border: 1px solid var(--glass-line); }
+.seg button { height: 36px; border-radius: var(--r-pill); color: var(--text-2); font-weight: 650; font-size: 14px; }
+.seg button.active { background: var(--glass-hover); color: var(--text-1); }
+
+.empty { padding: 36px 12px; text-align: center; color: var(--text-3); font-size: 15px; line-height: 1.5; }
+.empty .pill { margin-top: 14px; }
+
+.cover {
+  position: relative; display: grid; place-items: center; flex: none;
+  overflow: hidden; background: var(--glass-strong); color: var(--text-3);
+}
+.cover img { width: 100%; height: 100%; object-fit: cover; }
+
+.tag {
+  display: inline-block; padding: 1px 6px; margin-right: 6px; border-radius: 6px;
+  background: var(--glass-strong); color: var(--text-2);
+  font-size: 10px; font-weight: 750; letter-spacing: 0.04em; font-style: normal; vertical-align: 1px;
+}
+.tag.warn { background: rgb(255 180 80 / 0.16); color: #ffc477; margin: 0 0 0 6px; }
+.tag.off { background: rgb(255 107 107 / 0.14); color: var(--danger); margin: 0 0 0 6px; }
+
+.sk-row { display: flex; align-items: center; gap: 12px; height: 64px; }
+.sk-row .a { width: 48px; height: 48px; border-radius: 10px; }
+.sk-row .l { flex: 1; display: grid; gap: 8px; }
+.sk-row .l i { display: block; height: 11px; border-radius: 6px; }
+.sk-row .l i:last-child { width: 55%; }
+
+.sheet-scrim {
+  position: fixed; inset: 0; z-index: 60; background: rgb(0 0 0 / 0.5);
+  animation: fade-in 200ms var(--ease-out);
+}
+.sheet {
+  position: fixed; left: 8px; right: 8px; bottom: calc(var(--safe-bottom) + 8px); z-index: 61;
+  border-radius: 28px; padding: 8px 8px 10px;
+  background: linear-gradient(var(--glass-tint), var(--glass-tint)), rgb(22 22 26 / 0.82);
+  border: 1px solid var(--glass-line);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  box-shadow: var(--shadow-float);
+  animation: sheet-in var(--t-panel) var(--ease-spring);
+}
+.sheet .handle { width: 38px; height: 5px; border-radius: 3px; background: rgb(255 255 255 / 0.25); margin: 4px auto 8px; }
+.sheet-title { padding: 4px 14px 8px; color: var(--text-3); font-size: 13px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; }
+.sheet-row {
+  display: flex; align-items: center; gap: 14px; width: 100%; min-height: 52px; padding: 0 14px;
+  border-radius: 16px; font-size: 16px; font-weight: 550; text-align: left;
+}
+.sheet-row:active { background: var(--glass-hover); }
+.sheet-row .grow { flex: 1; }
+.sheet-row.active { color: var(--accent); }
+
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes sheet-in { from { transform: translateY(105%); } }
+@keyframes rise-in { from { opacity: 0; transform: translateY(6px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .sheet, .sheet-scrim { animation: none; }
+}

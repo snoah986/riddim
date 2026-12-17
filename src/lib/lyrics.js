@@ -21,7 +21,7 @@ function num(v) {
   return Number.isFinite(n) ? n : null;
 }
 
-function finishLines(raw, duration) {
+export function finishLines(raw, duration) {
   const lines = raw
     .map((l) => {
       const start = num(l.start ?? l.time);

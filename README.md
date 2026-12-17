@@ -5,6 +5,7 @@ Personal desktop music player: Svelte 5 + Vite front end, Tauri 2 shell, Flask b
 | Part | Where | Port |
 |---|---|---|
 | Front end | `src/` | Vite on **5193** |
+| Phone app | `src/mobile/` → `backend/static/mobile.html` | served by Flask at `/mobile` |
 | Desktop shell | `src-tauri/` | — |
 | Backend | `backend/` | Flask on **5178** |
 | Design spec | `riddim-design-spec.md` (one level up) | — |
@@ -39,6 +40,26 @@ has another name). To run the parts separately instead:
 python backend/app.py      # terminal 1
 npm run dev                # terminal 2, then open http://127.0.0.1:5193
 ```
+
+## Phone app
+
+The phone page is the same Svelte codebase (`mobile.html` + `src/mobile/`),
+built into one self-contained file that Flask serves at `/mobile`, `/remote`
+and `/party`:
+
+```powershell
+npm run build:mobile       # writes backend/static/mobile.html
+```
+
+Run it again after changing anything under `src/mobile/` (or shared code it
+uses) and commit the new `backend/static/mobile.html`. While developing, open
+`http://127.0.0.1:5193/mobile.html` with `npm run dev` and the backend running.
+
+On a real phone: in Riddim open **Settings → Phone & Remote**, turn phone
+control on, then scan the QR code with the phone's camera (or open the link
+and type the six-digit code). Add it to the home screen for the app version.
+The old page is kept at `docs/legacy/mobile.html`; `docs/MOBILE-PARITY.md`
+lists every behaviour it had and where it lives now.
 
 ## Check gapless and crossfade
 
