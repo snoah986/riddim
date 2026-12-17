@@ -1,7 +1,7 @@
 // Riddim audio engine: two decks that hand over to each other.
 //
 //   deck A ─ MediaElementSource ─ gain A ─┐
-//                                         ├─ master gain ─ analyser ─ speakers
+//                                         ├─ bus ─ [EQ] ─ [levelling] ─ master gain ─ analyser ─ speakers
 //   deck B ─ MediaElementSource ─ gain B ─┘
 //
 // * Gapless: the next song is fully loaded on the idle deck before the current
@@ -10,7 +10,7 @@
 // * Crossfade: the same handover, started `crossfade` seconds early with an
 //   equal-power curve across the whole overlap.
 // * The graph is unity gain end to end: nothing is resampled, compressed or
-//   coloured. EQ and levelling (Stage 4) are inserted only when switched on.
+//   coloured. EQ and levelling are wired in only while switched on.
 // * The analyser is read only by the beat pulse; it never alters the signal.
 //
 // Audible pages are exempt from Chromium/WebView2 timer throttling, so the
@@ -50,6 +50,10 @@ export class AudioEngine extends EventTarget {
     this.volume = 0.8;
     this.muted = false;
     this.handingOver = false;
+    this.fx = { eq: false, gains: new Array(10).fill(0), level: false };
+    this.rate = 1;
+    this._eqNodes = null;
+    this._levelNodes = null;
     this._tick = null;
     for (const [i, deck] of this.decks.entries()) this._wire(deck, i);
   }
@@ -66,6 +70,7 @@ export class AudioEngine extends EventTarget {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     this.ctx = new Ctx({ latencyHint: 'playback' });
     this.master = this.ctx.createGain();
+    this.bus = this.ctx.createGain();
     this.analyser = this.ctx.createAnalyser();
     this.analyser.fftSize = 1024;
     this.analyser.smoothingTimeConstant = 0.6;
@@ -75,8 +80,9 @@ export class AudioEngine extends EventTarget {
       deck.source = this.ctx.createMediaElementSource(deck.el);
       deck.gain = this.ctx.createGain();
       deck.gain.gain.value = i === this.active ? 1 : 0;
-      deck.source.connect(deck.gain).connect(this.master);
+      deck.source.connect(deck.gain).connect(this.bus);
     }
+    this._rewire();
     this._applyVolume();
   }
 
@@ -104,6 +110,59 @@ export class AudioEngine extends EventTarget {
     const gain = v * v;
     if (this.master) this.master.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.015);
     else for (const d of this.decks) d.el.volume = gain;
+  }
+
+  // ---- Sound sheet: EQ, levelling, speed --------------------------------
+  setEq(on, gains) {
+    this.fx.eq = !!on;
+    if (gains) this.fx.gains = gains.slice(0, 10);
+    if (this._eqNodes) this._eqNodes.forEach((f, i) => f.gain.setTargetAtTime(this.fx.gains[i] || 0, this.ctx.currentTime, 0.02));
+    this._rewire();
+  }
+
+  setLevelling(on) { this.fx.level = !!on; this._rewire(); }
+
+  setRate(rate) {
+    this.rate = Math.min(2, Math.max(0.5, Number(rate) || 1));
+    for (const d of this.decks) {
+      d.el.preservesPitch = true;
+      d.el.defaultPlaybackRate = this.rate;
+      d.el.playbackRate = this.rate;
+    }
+  }
+
+  // Rebuild bus -> [EQ] -> [levelling] -> master. Off means not in the graph at all.
+  _rewire() {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    if (!this._eqNodes) {
+      const freqs = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+      this._eqNodes = freqs.map((f, i) => {
+        const n = ctx.createBiquadFilter();
+        n.type = i === 0 ? 'lowshelf' : i === freqs.length - 1 ? 'highshelf' : 'peaking';
+        n.frequency.value = f;
+        n.Q.value = 1.1;
+        n.gain.value = this.fx.gains[i] || 0;
+        return n;
+      });
+      for (let i = 0; i < this._eqNodes.length - 1; i++) this._eqNodes[i].connect(this._eqNodes[i + 1]);
+      // Levelling: gentle compression evens out loud and quiet songs, then makeup gain.
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -24; comp.knee.value = 18; comp.ratio.value = 3.5;
+      comp.attack.value = 0.01; comp.release.value = 0.35;
+      const makeup = ctx.createGain();
+      makeup.gain.value = 1.6;
+      comp.connect(makeup);
+      this._levelNodes = { comp, makeup };
+    }
+    const eqLast = this._eqNodes[this._eqNodes.length - 1];
+    try { this.bus.disconnect(); } catch { /* not connected */ }
+    try { eqLast.disconnect(); } catch { /* not connected */ }
+    try { this._levelNodes.makeup.disconnect(); } catch { /* not connected */ }
+    let tail = this.bus;
+    if (this.fx.eq) { tail.connect(this._eqNodes[0]); tail = eqLast; }
+    if (this.fx.level) { tail.connect(this._levelNodes.comp); tail = this._levelNodes.makeup; }
+    tail.connect(this.master);
   }
 
   setVolume(v) { this.volume = Math.min(1, Math.max(0, v)); this._applyVolume(); }

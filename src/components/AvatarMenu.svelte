@@ -1,7 +1,8 @@
 <script>
   import Icon from './Icon.svelte';
   import { session, signOut, showWelcome } from '../lib/stores/session.svelte.js';
-  import { toast } from '../lib/stores/ui.svelte.js';
+  import { toast, go } from '../lib/stores/ui.svelte.js';
+  import { openSettings } from '../lib/stores/settings.svelte.js';
 
   let open = $state(false);
   let confirming = $state(false);
@@ -27,9 +28,9 @@
         <strong class="ellipsis">{name || 'Not signed in'}</strong>
         <small>{session.authenticated ? 'Connected to YouTube' : 'YouTube not connected'}</small>
       </div>
-      <button role="menuitem" onclick={() => { toast('Profile arrives in Stage 4'); close(); }}><Icon name="user" size={18} />Profile</button>
+      <button role="menuitem" onclick={() => { go('profile'); close(); }}><Icon name="user" size={18} />Profile</button>
       <button role="menuitem" onclick={() => { toast('Party mode arrives in Stage 6'); close(); }}><Icon name="party" size={18} />Party mode<kbd>Ctrl ⇧ P</kbd></button>
-      <button role="menuitem" onclick={() => { toast('Settings arrive in Stage 4'); close(); }}><Icon name="settings" size={18} />Settings</button>
+      <button role="menuitem" onclick={() => { openSettings(); close(); }}><Icon name="settings" size={18} />Settings</button>
       <hr />
       {#if session.authenticated}
         {#if confirming}

@@ -1,6 +1,7 @@
 <script>
   import Icon from './Icon.svelte';
   import ScrubBar from './ScrubBar.svelte';
+  import SoundSheet from './SoundSheet.svelte';
   import {
     player, current, togglePlay, next, previous, toggleShuffle, cycleRepeat,
     setVolume, toggleMute, toggleLike, setTransition,
@@ -9,6 +10,7 @@
   import { trackMenu } from '../lib/menus.js';
   import { art } from '../lib/format.js';
   import { openNowPlaying } from '../lib/stores/nowplaying.svelte.js';
+  import { sound } from '../lib/stores/sound.svelte.js';
 
   const track = $derived(current());
   const liked = $derived(track ? player.liked.has(track.videoId) : false);
@@ -61,22 +63,10 @@
   <!-- Tools -->
   <div class="tools">
     <div class="sound-wrap">
-      <button class="icon-btn" class:on={soundOpen} onclick={(e) => { e.stopPropagation(); soundOpen = !soundOpen; }} aria-label="Sound" title="Sound"><Icon name="sound" size={18} /></button>
+      <button class="icon-btn" class:on={soundOpen || sound.eq || sound.levelling || sound.rate !== 1 || !!sound.sleep.mode} onclick={(e) => { e.stopPropagation(); soundOpen = !soundOpen; }} aria-label="Sound" title="Sound"><Icon name="sound" size={18} /></button>
       {#if soundOpen}
         <div class="sound glass" role="dialog" aria-label="Sound" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
-          <span class="label">Transition</span>
-          <div class="seg">
-            <button class:sel={player.transition === 'gapless'} onclick={() => setTransition('gapless')}>Gapless</button>
-            <button class:sel={player.transition === 'crossfade'} onclick={() => setTransition('crossfade')}>Crossfade</button>
-          </div>
-          {#if player.transition === 'crossfade'}
-            <label class="fade">
-              <input type="range" min="1" max="12" step="1" value={player.crossfadeSeconds}
-                     oninput={(e) => setTransition('crossfade', Number(e.currentTarget.value))} />
-              <span class="tnum">{player.crossfadeSeconds}s</span>
-            </label>
-          {/if}
-          <small>Levelling, EQ, sleep timer and speed join this sheet in Stage 4.</small>
+          <SoundSheet />
         </div>
       {/if}
     </div>
@@ -144,26 +134,18 @@
     background: #fff; box-shadow: 0 1px 6px rgb(0 0 0 / 0.5);
     transform: scale(0); transition: transform var(--t-fast) var(--ease-out);
   }
-  .volume:hover input::-webkit-slider-thumb, .fade input::-webkit-slider-thumb { transform: scale(1); }
+  .volume:hover input::-webkit-slider-thumb { transform: scale(1); }
 
   .sound-wrap { position: relative; }
   .sound {
     position: absolute; bottom: calc(100% + 18px); right: -60px;
-    width: 300px; padding: var(--s4); border-radius: 22px;
-    display: grid; gap: var(--s3);
+    padding: var(--s4); border-radius: 22px;
     background-color: rgb(16 16 18 / 0.9);
     box-shadow: var(--shadow-float);
     transform-origin: bottom right;
     animation: pop var(--t-panel) var(--ease-spring);
   }
   @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(0.96); } }
-  .label { font-size: var(--fs-caption); color: var(--text-3); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
-  .seg { display: grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: var(--r-pill); background: rgb(255 255 255 / 0.07); }
-  .seg button { height: 34px; border-radius: var(--r-pill); color: var(--text-2); font-weight: 600; font-size: 13px; transition: background var(--t-fast), color var(--t-fast); }
-  .seg button.sel { background: var(--accent); color: var(--accent-ink); }
-  .fade { display: flex; align-items: center; gap: var(--s3); font-size: 13px; color: var(--text-2); }
-  .fade input { flex: 1; --v: 50%; }
-  .sound small { color: var(--text-3); font-size: var(--fs-caption); }
 
   @media (max-width: 1280px) {
     .volume input { display: none; }

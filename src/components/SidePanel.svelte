@@ -5,6 +5,7 @@
   import { player, current, jumpTo, removeAt, moveItem, clearUpNext } from '../lib/stores/player.svelte.js';
   import { trackMenu } from '../lib/menus.js';
   import LyricsPanel from './LyricsPanel.svelte';
+  import { sound, setAutoplay } from '../lib/stores/sound.svelte.js';
   import PanelNowPlaying from './PanelNowPlaying.svelte';
 
   const tabs = [
@@ -64,7 +65,7 @@
         {:else}
           <p class="empty">Nothing queued. Right-click a song and choose <b>Play next</b> or <b>Add to queue</b>.</p>
         {/if}
-        <p class="note">Autoplay of similar songs arrives with the Sound sheet in Stage 4.</p>
+        <p class="note">{#if sound.autoplay}Autoplay is on: similar songs keep playing when this runs out.{:else}Autoplay is off. <button class="text" onclick={() => setAutoplay(true)}>Turn on</button>{/if}</p>
       {:else}
         <p class="empty">Your queue is empty. Play something and it shows up here.</p>
       {/if}

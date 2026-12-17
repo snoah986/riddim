@@ -1,7 +1,7 @@
 <script>
+  import { openSettings } from '../lib/stores/settings.svelte.js';
   import Icon from '../components/Icon.svelte';
   import { session, startConnect, cancelConnect, skipSignIn } from '../lib/stores/session.svelte.js';
-  import { toast } from '../lib/stores/ui.svelte.js';
 
   const steps = [
     'Opening Chrome',
@@ -18,7 +18,7 @@
   <section class="card glass" class:done={c.step === 5} aria-live="polite">
     <header>
       <div class="brand"><img src="/riddim-mark.svg" alt="" width="34" height="34" /><span class="display">Riddim</span></div>
-      <button class="icon-btn" aria-label="Settings" onclick={() => toast('Settings arrive in Stage 4')}><Icon name="settings" /></button>
+      <button class="icon-btn" aria-label="Settings" onclick={() => openSettings()}><Icon name="settings" /></button>
     </header>
 
     {#if c.step === 5}
@@ -51,7 +51,7 @@
       </div>
     {/if}
 
-    <footer>Chrome or Edge · everything stays on this computer · <button onclick={() => toast('Settings arrive in Stage 4')}>Settings</button></footer>
+    <footer>Chrome or Edge · everything stays on this computer · <button onclick={() => openSettings()}>Settings</button></footer>
   </section>
 </div>
 

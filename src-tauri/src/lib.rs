@@ -18,6 +18,7 @@ use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 const BACKEND_PORT: u16 = 5178;
@@ -82,10 +83,19 @@ fn show_main(app: &AppHandle) {
     }
 }
 
+static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(true);
+
+/// Settings › Window › "Close to tray".
+#[tauri::command]
+fn set_close_to_tray(enabled: bool) {
+    CLOSE_TO_TRAY.store(enabled, Ordering::Relaxed);
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![HIDDEN_FLAG])))
+        .invoke_handler(tauri::generate_handler![set_close_to_tray])
         .setup(|app| {
             let handle = app.handle().clone();
             app.manage(Backend(Mutex::new(spawn_backend(&handle))));
@@ -140,9 +150,14 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             // X hides to the tray; music keeps playing.
+            // Settings › Window can turn this off, so X quits instead.
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let _ = window.hide();
+                if CLOSE_TO_TRAY.load(Ordering::Relaxed) {
+                    let _ = window.hide();
+                } else {
+                    window.app_handle().exit(0);
+                }
             }
         })
         .build(tauri::generate_context!())
