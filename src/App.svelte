@@ -1,5 +1,5 @@
 <script>
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import Ambient from './components/Ambient.svelte';
   import TitleBar from './components/TitleBar.svelte';
   import Sidebar from './components/Sidebar.svelte';
@@ -15,18 +15,27 @@
   import Album from './pages/Album.svelte';
   import Playlist from './pages/Playlist.svelte';
   import Artist from './pages/Artist.svelte';
-  import Soon from './pages/Soon.svelte';
   import NowPlaying from './components/NowPlaying.svelte';
+  import SettingsSheet from './components/SettingsSheet.svelte';
+  import Downloads from './pages/Downloads.svelte';
+  import Profile from './pages/Profile.svelte';
+  import { settingsUi, openSettings, prefs } from './lib/stores/settings.svelte.js';
   import { np, toggleNowPlaying, toggleTheatre } from './lib/stores/nowplaying.svelte.js';
   import { session, boot } from './lib/stores/session.svelte.js';
   import { loadPlaylists, loadFavoriteArtists } from './lib/stores/library.svelte.js';
-  import { ui, go, goBack, goForward, togglePanel } from './lib/stores/ui.svelte.js';
+  import { ui, nav, go, goBack, goForward, togglePanel } from './lib/stores/ui.svelte.js';
   import {
     player, togglePlay, next, previous, seekBy, setVolume, toggleMute,
     toggleShuffle, cycleRepeat, toggleLike, loadLikes,
   } from './lib/stores/player.svelte.js';
 
   let scroller = $state();
+
+  // Settings is a sheet over the current page, not a page of its own.
+  $effect(() => {
+    if (ui.route.name !== 'settings') return;
+    untrack(() => { openSettings(); if (nav.canBack) goBack(); else go('home'); });
+  });
 
   onMount(() => {
     boot();
@@ -74,6 +83,7 @@
     if (session.phase !== 'app') return;
     const k = e.key;
     const ctrl = e.ctrlKey || e.metaKey;
+    if (ctrl && k === ',') { e.preventDefault(); openSettings(); return; }
     if (ctrl && k.toLowerCase() === 'k') { e.preventDefault(); document.querySelector('[data-search-input]')?.focus(); return; }
     if (ctrl && k.toLowerCase() === 'b') { e.preventDefault(); ui.sidebarCollapsed = !ui.sidebarCollapsed; userCollapsed = ui.sidebarCollapsed; return; }
     if (e.altKey && k === 'ArrowLeft') { e.preventDefault(); goBack(); return; }
@@ -107,7 +117,7 @@
 
 <svelte:window onkeydown={onKey} onresize={onResize} oncontextmenu={onContextMenu} ondragstart={onDragStart} />
 
-<Ambient />
+<Ambient pulse={prefs.pulse} />
 
 {#if session.phase === 'booting'}
   <div class="boot"><img src="/riddim-mark.svg" alt="" width="56" height="56" /></div>
@@ -130,8 +140,8 @@
           {:else if ui.route.name === 'album'}<Album params={ui.route.params} />
           {:else if ui.route.name === 'playlist'}<Playlist params={ui.route.params} />
           {:else if ui.route.name === 'artist'}<Artist params={ui.route.params} />
-          {:else if ui.route.name === 'downloads'}<Soon title="Downloads" icon="download" stage={4} text="Every song saved on this PC, with format, size and storage used. Songs are already being saved as you play them." />
-          {:else if ui.route.name === 'settings'}<Soon title="Settings" icon="settings" stage={4} text="Appearance, Playback & Sound, Account, Phone & Remote, Downloads and more." />
+          {:else if ui.route.name === 'downloads'}<Downloads />
+          {:else if ui.route.name === 'profile'}<Profile />
           {/if}
         </div>
       {/key}
@@ -141,6 +151,7 @@
   </div>
   {#if np.open && session.phase === 'app'}<NowPlaying />{/if}
   {#if session.phase === 'welcome'}<Welcome />{/if}
+  {#if settingsUi.open}<SettingsSheet />{/if}
 {/if}
 
 <ContextMenu />

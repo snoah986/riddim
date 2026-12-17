@@ -394,3 +394,43 @@ export function stopAll() {
   player.index = -1;
   resetTheme();
 }
+
+// ---- Sound sheet: autoplay and smart shuffle -------------------------------
+/** Append tracks to the end of the queue quietly (autoplay). */
+export function appendTracks(tracks) {
+  const have = new Set(player.queue.map((t) => t.videoId));
+  const fresh = tracks.filter((t) => t && !have.has(t.videoId));
+  if (!fresh.length) return 0;
+  player.queue.push(...fresh);
+  if (player.original) player.original.push(...fresh);
+  refreshPreload();
+  return fresh.length;
+}
+
+/** Smart shuffle: weave suggested tracks into up next, about one in every three. */
+export function weaveSuggestions(tracks) {
+  const have = new Set(player.queue.map((t) => t.videoId));
+  const fresh = tracks.filter((t) => t && !have.has(t.videoId)).map((t) => ({ ...t, suggested: true }));
+  if (!fresh.length || player.index < 0) return 0;
+  const head = player.queue.slice(0, player.index + 1);
+  const rest = player.queue.slice(player.index + 1).filter((t) => !t.suggested);
+  const out = [];
+  let k = 0;
+  for (let i = 0; i < rest.length; i++) {
+    out.push(rest[i]);
+    if (i % 2 === 1 && k < fresh.length) out.push(fresh[k++]);
+  }
+  while (k < fresh.length && out.length < rest.length + 8) out.push(fresh[k++]);
+  player.queue = [...head, ...out];
+  refreshPreload();
+  return k;
+}
+
+/** Remove smart-shuffle suggestions from up next. */
+export function dropSuggestions() {
+  const head = player.queue.slice(0, player.index + 1);
+  const rest = player.queue.slice(player.index + 1).filter((t) => !t.suggested);
+  if (head.length + rest.length === player.queue.length) return;
+  player.queue = [...head, ...rest];
+  refreshPreload();
+}

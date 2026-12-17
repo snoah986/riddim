@@ -1,4 +1,5 @@
 <script>
+  import PhoneButton from './PhoneButton.svelte';
   import Icon from './Icon.svelte';
   import SearchField from './SearchField.svelte';
   import AvatarMenu from './AvatarMenu.svelte';
@@ -35,10 +36,7 @@
   </div>
 
   <div class="right" data-tauri-drag-region>
-    <button class="icon-btn phone" aria-label="Phone: not connected" title="Phone pairing arrives in a later stage">
-      <Icon name="phone" size={19} />
-      <span class="dot"></span>
-    </button>
+    <PhoneButton />
     <AvatarMenu />
     {#if win}
       <div class="winctl">
@@ -67,13 +65,6 @@
   .right { justify-content: flex-end; gap: var(--s2); }
   .center { display: flex; justify-content: center; height: 100%; align-items: center; }
 
-  .phone { position: relative; }
-  .phone .dot {
-    position: absolute; right: 7px; bottom: 7px;
-    width: 7px; height: 7px; border-radius: 50%;
-    background: rgb(255 255 255 / 0.25);
-    box-shadow: 0 0 0 2px var(--bg);
-  }
 
   .winctl { display: flex; height: 100%; margin-left: var(--s2); }
   .winctl button {

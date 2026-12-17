@@ -1,0 +1,20 @@
+/* Settings › Appearance: "Living ambient" makes the colour wash drift slowly. */
+:root[data-living='on'] .ambient .grad {
+  animation: riddim-living 48s ease-in-out infinite alternate;
+  transform-origin: 50% 50%;
+}
+:root[data-living='on'] .ambient .art {
+  animation: riddim-living-art 64s ease-in-out infinite alternate;
+}
+@keyframes riddim-living {
+  0% { transform: scale(1.05) translate(0, 0) rotate(0deg); filter: hue-rotate(0deg); }
+  50% { transform: scale(1.12) translate(-2%, 1.5%) rotate(1.2deg); filter: hue-rotate(-8deg); }
+  100% { transform: scale(1.08) translate(2%, -1%) rotate(-1deg); filter: hue-rotate(6deg); }
+}
+@keyframes riddim-living-art {
+  from { translate: -2% -1%; }
+  to { translate: 2% 1.5%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-living='on'] .ambient .grad, :root[data-living='on'] .ambient .art { animation: none; }
+}
