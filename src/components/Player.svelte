@@ -8,6 +8,7 @@
   import { ui, togglePanel, toast, openMenu } from '../lib/stores/ui.svelte.js';
   import { trackMenu } from '../lib/menus.js';
   import { art } from '../lib/format.js';
+  import { openNowPlaying } from '../lib/stores/nowplaying.svelte.js';
 
   const track = $derived(current());
   const liked = $derived(track ? player.liked.has(track.videoId) : false);
@@ -23,7 +24,7 @@
   <!-- Now playing -->
   <div class="np">
     {#if track}
-      <button class="cover" title="Now Playing arrives in Stage 3" onclick={() => toast('Full-screen Now Playing arrives in Stage 3')}
+      <button class="cover" title="Now Playing (F)" onclick={() => openNowPlaying()}
               oncontextmenu={(e) => openMenu(e, trackMenu(track, { inPlayer: true }))}>
         {#key track.videoId}<img src={art(track.thumbnail, 160)} alt="" />{/key}
       </button>
@@ -80,14 +81,14 @@
       {/if}
     </div>
     <button class="icon-btn" class:on={ui.panelOpen && ui.panelTab === 'queue'} onclick={() => togglePanel('queue')} aria-label="Queue" title="Queue (Q)"><Icon name="queue" size={19} /></button>
-    <button class="icon-btn" onclick={() => toast('Lyrics arrive in Stage 3')} aria-label="Lyrics" title="Lyrics (Y)"><Icon name="lyrics" size={19} /></button>
+    <button class="icon-btn" class:on={ui.panelOpen && ui.panelTab === 'lyrics'} onclick={() => togglePanel('lyrics')} aria-label="Lyrics" title="Lyrics (Y)"><Icon name="lyrics" size={19} /></button>
     <div class="volume" onwheel={wheelVolume}>
       <button class="icon-btn" onclick={toggleMute} aria-label={player.muted ? 'Unmute' : 'Mute'} title="Mute (M)"><Icon name={volIcon} size={19} /></button>
       <input type="range" min="0" max="1" step="0.01" value={player.muted ? 0 : player.volume}
              style:--v="{(player.muted ? 0 : player.volume) * 100}%"
              oninput={(e) => setVolume(Number(e.currentTarget.value))} aria-label="Volume" />
     </div>
-    <button class="icon-btn" onclick={() => toast('Full-screen Now Playing arrives in Stage 3')} aria-label="Expand" title="Now Playing (F)"><Icon name="expand" size={18} /></button>
+    <button class="icon-btn" onclick={() => openNowPlaying()} aria-label="Expand" title="Now Playing (F)"><Icon name="expand" size={18} /></button>
   </div>
 </div>
 

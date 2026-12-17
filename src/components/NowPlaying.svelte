@@ -1,0 +1,283 @@
+<script>
+  // Full-screen Now Playing (F). Layouts cycle with V: Lyrics · Cinematic · Cover.
+  // Theatre (T) shows the muted music video, or a looping backdrop. Esc steps out.
+  import { onMount } from 'svelte';
+  import Icon from './Icon.svelte';
+  import ScrubBar from './ScrubBar.svelte';
+  import LyricsPanel from './LyricsPanel.svelte';
+  import Theatre from './Theatre.svelte';
+  import {
+    player, current, togglePlay, next, previous, toggleShuffle, cycleRepeat, toggleLike,
+  } from '../lib/stores/player.svelte.js';
+  import { menu, openMenu } from '../lib/stores/ui.svelte.js';
+  import { trackMenu } from '../lib/menus.js';
+  import { art } from '../lib/format.js';
+  import {
+    np, closeNowPlaying, toggleTheatre, cycleLayout, toggleFullscreen, fullscreen, exitFullscreen,
+  } from '../lib/stores/nowplaying.svelte.js';
+
+  const track = $derived(current());
+  const liked = $derived(track ? player.liked.has(track.videoId) : false);
+  const layoutName = { lyrics: 'Lyrics', cinematic: 'Cinematic', cover: 'Cover' };
+
+  // Controls fade after 3s without the mouse in theatre and cinematic.
+  let idle = $state(false);
+  let timer = 0;
+  const fades = $derived(np.theatre || np.layout === 'cinematic');
+  function wake() {
+    idle = false;
+    clearTimeout(timer);
+    timer = setTimeout(() => { idle = true; }, 3000);
+  }
+  onMount(() => { wake(); return () => clearTimeout(timer); });
+
+  function onKey(e) {
+    if (menu.open) return;
+    const t = e.target;
+    if (t instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (fullscreen.on) exitFullscreen();
+      else if (np.theatre) toggleTheatre();
+      else closeNowPlaying();
+    } else if (e.key === 'F11') {
+      e.preventDefault(); toggleFullscreen();
+    } else if ((e.key === 'v' || e.key === 'V') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      cycleLayout(); wake();
+    }
+    wake();
+  }
+
+  const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+</script>
+
+<svelte:window onkeydown={onKey} />
+
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<div
+  class="np layout-{np.layout}"
+  class:theatre={np.theatre}
+  class:idle={idle && fades}
+  role="dialog"
+  aria-modal="true"
+  aria-label="Now Playing"
+  tabindex="-1"
+  onmousemove={wake}
+  onpointerdown={wake}
+>
+  <!-- Background -->
+  {#if np.theatre}
+    <Theatre {track} />
+  {:else if track}
+    {#key track.videoId}
+      <img class="bg" class:sharp={np.layout === 'cinematic'} src={art(track.thumbnail, 1200)} alt="" />
+    {/key}
+  {/if}
+  <div class="shade"></div>
+
+  <!-- Top bar -->
+  <header data-tauri-drag-region={isTauri ? '' : undefined}>
+    <button class="icon-btn" onclick={closeNowPlaying} aria-label="Close Now Playing" title="Close (Esc)">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6" /></svg>
+    </button>
+    <div class="spacer" data-tauri-drag-region={isTauri ? '' : undefined}></div>
+    {#if !np.theatre}
+      <button class="chip" onclick={cycleLayout} title="Change layout (V)">{layoutName[np.layout]}</button>
+    {/if}
+    <button class="chip" class:on={np.theatre} onclick={toggleTheatre} aria-pressed={np.theatre} title="Theatre (T)">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3" /><path d="M10 9.5v5l4.5-2.5z" fill="currentColor" /></svg>
+      Theatre
+    </button>
+    <button class="icon-btn" onclick={toggleFullscreen} aria-label={fullscreen.on ? 'Exit full screen' : 'Full screen'} title="Full screen (F11)">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        {#if fullscreen.on}<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />{:else}<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />{/if}
+      </svg>
+    </button>
+  </header>
+
+  <!-- Content -->
+  {#if !track}
+    <div class="empty"><p>Nothing is playing.</p></div>
+  {:else if !np.theatre}
+    {#if np.layout === 'lyrics'}
+      <section class="split">
+        <div class="art-col">
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div class="cover big" oncontextmenu={(e) => openMenu(e, trackMenu(track, { inPlayer: true }))}>
+            {#key track.videoId}<img src={art(track.thumbnail, 900)} alt="" />{/key}
+          </div>
+          <div class="meta">
+            <h1 class="display ellipsis" title={track.title}>{track.title}</h1>
+            <p class="ellipsis">{track.artist}{#if track.album}<span class="dot">·</span>{track.album}{/if}</p>
+          </div>
+        </div>
+        <div class="lyr-col"><LyricsPanel size="stage" /></div>
+      </section>
+    {:else if np.layout === 'cover'}
+      <section class="centre">
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="cover huge" oncontextmenu={(e) => openMenu(e, trackMenu(track, { inPlayer: true }))}>
+          {#key track.videoId}<img src={art(track.thumbnail, 1200)} alt="" />{/key}
+        </div>
+        <h1 class="display ellipsis">{track.title}</h1>
+        <p class="ellipsis">{track.artist}</p>
+      </section>
+    {/if}
+  {/if}
+
+  <!-- Controls -->
+  {#if track}
+    <footer class:corner={np.layout === 'cinematic' || np.theatre}>
+      {#if np.layout === 'cinematic' || np.theatre}
+        <div class="mini">
+          <div class="cover small">{#key track.videoId}<img src={art(track.thumbnail, 240)} alt="" />{/key}</div>
+          <div class="mini-meta">
+            <strong class="display ellipsis">{track.title}</strong>
+            <span class="ellipsis">{track.artist}</span>
+          </div>
+        </div>
+      {/if}
+      <div class="controls glass">
+        <div class="row">
+          <button class="icon-btn" class:on={liked} onclick={() => toggleLike()} aria-label={liked ? 'Unlike' : 'Like'} title="Like (L)"><Icon name="heart" fill={liked} size={19} /></button>
+          <span class="gap"></span>
+          <button class="icon-btn" class:on={player.shuffle} onclick={toggleShuffle} aria-pressed={player.shuffle} aria-label="Shuffle" title="Shuffle (S)"><Icon name="shuffle" size={18} /></button>
+          <button class="icon-btn" onclick={previous} aria-label="Previous" title="Previous (Ctrl+←)"><Icon name="prev" size={20} /></button>
+          <button class="play" onclick={togglePlay} aria-label={player.playing ? 'Pause' : 'Play'} title="Play/pause (Space)">
+            <Icon name={player.playing ? 'pause' : 'play'} size={24} />
+          </button>
+          <button class="icon-btn" onclick={next} aria-label="Next" title="Next (Ctrl+→)"><Icon name="next" size={20} /></button>
+          <button class="icon-btn" class:on={player.repeat !== 'off'} onclick={cycleRepeat} aria-label="Repeat: {player.repeat}" title="Repeat (R)"><Icon name={player.repeat === 'one' ? 'repeatOne' : 'repeat'} size={18} /></button>
+          <span class="gap"></span>
+          <button class="icon-btn" onclick={(e) => openMenu(e, trackMenu(track, { inPlayer: true }))} aria-label="More" title="More"><Icon name="more" size={19} /></button>
+        </div>
+        <ScrubBar />
+      </div>
+    </footer>
+  {/if}
+</div>
+
+<style>
+  .np {
+    position: fixed; inset: 0; z-index: 60;
+    display: flex; flex-direction: column;
+    background: #050506;
+    overflow: hidden;
+    animation: open 520ms var(--ease-spring);
+    color: var(--text-1);
+  }
+  @keyframes open { from { opacity: 0; transform: scale(0.97) translateY(14px); } }
+  .np.idle { cursor: none; }
+
+  .bg {
+    position: absolute; inset: -8%; width: 116%; height: 116%; object-fit: cover;
+    filter: blur(60px) saturate(1.4) brightness(0.55);
+    transform: scale(calc(1.04 + var(--pulse, 0) * 0.02));
+    animation: fade 900ms var(--ease-out);
+  }
+  .bg.sharp { inset: 0; width: 100%; height: 100%; filter: saturate(1.1) brightness(0.8); transform: none; }
+  @keyframes fade { from { opacity: 0; } }
+  .shade {
+    position: absolute; inset: 0; pointer-events: none;
+    background:
+      radial-gradient(120% 90% at 30% 40%, transparent 40%, rgb(0 0 0 / 0.55) 100%),
+      linear-gradient(transparent 55%, rgb(0 0 0 / 0.55));
+  }
+  .layout-cinematic .shade { background: radial-gradient(110% 80% at 50% 45%, transparent 35%, rgb(0 0 0 / 0.75) 100%), linear-gradient(transparent 50%, rgb(0 0 0 / 0.7)); }
+  .theatre .shade { background: linear-gradient(rgb(0 0 0 / 0.45), transparent 18%, transparent 72%, rgb(0 0 0 / 0.65)); }
+
+  header {
+    position: relative; z-index: 5;
+    display: flex; align-items: center; gap: var(--s2);
+    height: 56px; padding: 0 var(--s4);
+    transition: opacity 500ms var(--ease-out);
+  }
+  .spacer { flex: 1; align-self: stretch; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 32px; padding: 0 14px; border-radius: 999px;
+    font-size: 12.5px; font-weight: 650; color: var(--text-2);
+    background: rgb(255 255 255 / 0.08); border: 1px solid var(--glass-line);
+    backdrop-filter: blur(12px);
+    transition: background var(--t-fast), color var(--t-fast);
+  }
+  .chip:hover { background: rgb(255 255 255 / 0.14); color: var(--text-1); }
+  .chip.on { background: rgb(var(--accent-rgb) / 0.25); color: var(--text-1); border-color: rgb(var(--accent-rgb) / 0.5); }
+
+  .split {
+    position: relative; z-index: 2; flex: 1; min-height: 0;
+    display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    gap: clamp(32px, 5vw, 120px);
+    padding: var(--s4) clamp(32px, 6vw, 160px) 0;
+    max-width: 2600px; width: 100%; margin: 0 auto;
+  }
+  .art-col { display: flex; flex-direction: column; justify-content: center; gap: var(--s5); min-width: 0; padding-bottom: 170px; }
+  .lyr-col { min-height: 0; height: 100%; padding-bottom: 150px; }
+  .cover { overflow: hidden; background: rgb(255 255 255 / 0.06); flex: none; }
+  .cover img { width: 100%; height: 100%; object-fit: cover; display: block; animation: fade 500ms var(--ease-out); }
+  .cover.big {
+    width: min(100%, 56vh); aspect-ratio: 1; border-radius: 28px;
+    box-shadow: 0 40px 90px -20px rgb(0 0 0 / 0.75), 0 0 120px -30px rgb(var(--accent-rgb) / 0.6);
+    transform: scale(calc(1 + var(--pulse, 0) * 0.012));
+  }
+  .meta h1 { margin: 0; font-size: clamp(30px, 2.8vw, 64px); line-height: 1.05; font-weight: 800; letter-spacing: -0.02em; }
+  .meta p { margin: 10px 0 0; font-size: clamp(16px, 1.2vw, 24px); color: var(--text-2); font-weight: 600; }
+  .dot { margin: 0 0.45em; opacity: 0.6; }
+
+  .centre {
+    position: relative; z-index: 2; flex: 1; min-height: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: var(--s3); padding: 0 var(--s6) 170px; text-align: center;
+  }
+  .cover.huge { width: min(62vh, 70vw); aspect-ratio: 1; border-radius: 32px; box-shadow: 0 50px 110px -20px rgb(0 0 0 / 0.8), 0 0 160px -30px rgb(var(--accent-rgb) / 0.6); margin-bottom: var(--s3); }
+  .centre h1 { margin: 0; font-size: clamp(30px, 3vw, 64px); font-weight: 800; letter-spacing: -0.02em; max-width: 80vw; }
+  .centre p { margin: 0; color: var(--text-2); font-size: clamp(16px, 1.3vw, 24px); font-weight: 600; max-width: 70vw; }
+
+  footer {
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 5;
+    display: flex; justify-content: center; align-items: flex-end; gap: var(--s4);
+    padding: 0 var(--s5) var(--s5);
+    transition: opacity 500ms var(--ease-out), transform 500ms var(--ease-out);
+  }
+  footer.corner { justify-content: space-between; }
+  .controls {
+    width: min(720px, 100%);
+    padding: var(--s3) var(--s4) var(--s2);
+    border-radius: 26px;
+    background-color: rgb(14 14 16 / 0.45);
+  }
+  .row { display: flex; align-items: center; justify-content: center; gap: var(--s2); margin-bottom: 4px; }
+  .row .gap { flex: 1; }
+  .icon-btn.on { color: var(--accent); }
+  .play {
+    width: 54px; height: 54px; border-radius: 50%;
+    display: grid; place-items: center;
+    background: var(--text-1); color: #050506;
+    transition: transform 300ms var(--ease-spring);
+    margin: 0 var(--s2);
+  }
+  .play:hover { transform: scale(1.06); }
+  .play:active { transform: scale(0.95); }
+
+  .mini { display: flex; align-items: flex-end; gap: var(--s4); min-width: 0; max-width: 46vw; }
+  .cover.small { width: clamp(96px, 9vw, 180px); aspect-ratio: 1; border-radius: 20px; box-shadow: 0 20px 50px -10px rgb(0 0 0 / 0.7); }
+  .mini-meta { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding-bottom: 6px; }
+  .mini-meta strong { font-size: clamp(24px, 2.4vw, 52px); font-weight: 800; letter-spacing: -0.02em; line-height: 1.05; }
+  .mini-meta span { font-size: clamp(15px, 1.1vw, 22px); color: var(--text-2); font-weight: 600; }
+  .corner .controls { width: min(560px, 46vw); }
+
+  .np.idle header, .np.idle footer { opacity: 0; pointer-events: none; }
+  .np.idle footer { transform: translateY(12px); }
+
+  .empty { flex: 1; display: grid; place-items: center; color: var(--text-3); position: relative; z-index: 2; }
+
+  @media (max-width: 900px) {
+    .split { grid-template-columns: 1fr; grid-template-rows: auto 1fr; padding: var(--s2) var(--s4) 0; gap: var(--s3); }
+    .art-col { flex-direction: row; align-items: center; padding-bottom: 0; }
+    .cover.big { width: 96px; border-radius: 16px; }
+    .meta h1 { font-size: 24px; }
+    footer.corner { flex-direction: column; align-items: stretch; }
+    .corner .controls, .mini { width: 100%; max-width: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { .np { animation: none; } }
+</style>

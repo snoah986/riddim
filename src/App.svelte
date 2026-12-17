@@ -16,6 +16,8 @@
   import Playlist from './pages/Playlist.svelte';
   import Artist from './pages/Artist.svelte';
   import Soon from './pages/Soon.svelte';
+  import NowPlaying from './components/NowPlaying.svelte';
+  import { np, toggleNowPlaying, toggleTheatre } from './lib/stores/nowplaying.svelte.js';
   import { session, boot } from './lib/stores/session.svelte.js';
   import { loadPlaylists, loadFavoriteArtists } from './lib/stores/library.svelte.js';
   import { ui, go, goBack, goForward, togglePanel } from './lib/stores/ui.svelte.js';
@@ -92,6 +94,8 @@
       case 'l': case 'L': toggleLike(); break;
       case 'q': case 'Q': togglePanel('queue'); break;
       case 'y': case 'Y': togglePanel('lyrics'); break;
+      case 'f': case 'F': toggleNowPlaying(); break;
+      case 't': case 'T': toggleTheatre(); break;
       case '/': e.preventDefault(); document.querySelector('[data-search-input]')?.focus(); break;
     }
   }
@@ -135,6 +139,7 @@
     {#if ui.panelOpen}<div class="panel-area"><SidePanel /></div>{/if}
     <div class="player-area"><Player /></div>
   </div>
+  {#if np.open && session.phase === 'app'}<NowPlaying />{/if}
   {#if session.phase === 'welcome'}<Welcome />{/if}
 {/if}
 

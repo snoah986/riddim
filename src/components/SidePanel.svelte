@@ -4,6 +4,8 @@
   import { ui, togglePanel } from '../lib/stores/ui.svelte.js';
   import { player, current, jumpTo, removeAt, moveItem, clearUpNext } from '../lib/stores/player.svelte.js';
   import { trackMenu } from '../lib/menus.js';
+  import LyricsPanel from './LyricsPanel.svelte';
+  import PanelNowPlaying from './PanelNowPlaying.svelte';
 
   const tabs = [
     { id: 'queue', label: 'Queue' },
@@ -67,15 +69,15 @@
         <p class="empty">Your queue is empty. Play something and it shows up here.</p>
       {/if}
     </div>
+  {:else if ui.panelTab === 'lyrics'}
+    <div class="body lyrics-body"><LyricsPanel /></div>
   {:else}
-    <div class="body soon">
-      <Icon name={ui.panelTab === 'lyrics' ? 'lyrics' : 'music'} size={28} />
-      <p>{ui.panelTab === 'lyrics' ? 'Synced word-by-word lyrics' : 'Now Playing'} arrive in Stage 3.</p>
-    </div>
+    <PanelNowPlaying />
   {/if}
 </aside>
 
 <style>
+  .lyrics-body { min-height: 0; padding: 0 0 var(--s2); }
   .panel {
     width: var(--panel-w); height: 100%;
     border-radius: var(--r-panel);
@@ -101,5 +103,4 @@
   .empty, .note { color: var(--text-3); font-size: 13px; padding: 0 var(--s3); }
   .empty b { color: var(--text-2); }
   .note { margin-top: var(--s6); font-size: 12px; }
-  .soon { display: grid; place-content: center; justify-items: center; gap: var(--s2); color: var(--text-3); text-align: center; }
 </style>
