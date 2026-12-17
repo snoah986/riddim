@@ -6,7 +6,9 @@
 // backend's CORS list allows, so we call 127.0.0.1:5178 directly.
 
 const isTauri = typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window);
-export const API_BASE = isTauri ? `http://127.0.0.1:${import.meta.env.VITE_BACKEND_PORT || 5178}` : '';
+// In `tauri dev` the page is served by Vite (127.0.0.1:5193), whose proxy reaches the
+// backend same-origin; calling 5178 directly from there is blocked by the backend's CORS list.
+export const API_BASE = isTauri && !import.meta.env.DEV ? `http://127.0.0.1:${import.meta.env.VITE_BACKEND_PORT || 5178}` : '';
 
 /** Absolute URL for a backend path (audio proxy URLs come back relative). */
 export function apiUrl(path) {
