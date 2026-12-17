@@ -57,6 +57,7 @@
                 ondragend={() => (dragFrom = dragOver = null)}
               >
                 <TrackRow track={t} compact showAlbum={false} onplay={() => jumpTo(i)}>
+                  {#if t.requestedBy}<span class="guest ellipsis" title="Requested by {t.requestedBy}">{t.requestedBy}</span>{/if}
                   <button class="icon-btn rm" onclick={(e) => { e.stopPropagation(); removeAt(i); }} aria-label="Remove from queue"><Icon name="close" size={14} /></button>
                 </TrackRow>
               </li>
@@ -104,4 +105,5 @@
   .empty, .note { color: var(--text-3); font-size: 13px; padding: 0 var(--s3); }
   .empty b { color: var(--text-2); }
   .note { margin-top: var(--s6); font-size: 12px; }
+  .guest { max-width: 80px; flex: none; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgb(var(--accent-rgb) / 0.16); color: var(--accent); }
 </style>

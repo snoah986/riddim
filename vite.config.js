@@ -16,7 +16,7 @@ export default defineConfig({
     // /mobile.html is the phone app in dev; its helpers (QR reader, service
     // worker, manifest, icon) come from the backend like in production.
     proxy: {
-      '/api': proxy, '/media': proxy,
+      '/api': proxy, '/media': proxy, '/party': proxy,
       '/jsQR.js': proxy, '/mobile-sw.js': proxy, '/mobile-manifest.webmanifest': proxy, '/mobile-icon.svg': proxy,
     },
   },

@@ -5,13 +5,16 @@
     library, ownedPlaylists, openCreatePlaylist, openRenamePlaylist, openDeletePlaylist,
   } from '../lib/stores/library.svelte.js';
   import { art } from '../lib/format.js';
+  import { party, pendingCount } from '../lib/stores/party.svelte.js';
 
-  const items = [
+  const base = [
     { name: 'home', label: 'Home', icon: 'home' },
     { name: 'search', label: 'Search', icon: 'search' },
     { name: 'library', label: 'Library', icon: 'library' },
     { name: 'downloads', label: 'Downloads', icon: 'download' },
   ];
+  // Party appears only in Party mode.
+  const items = $derived(party.enabled ? [...base, { name: 'party', label: 'Party', icon: 'party' }] : base);
   const collapsed = $derived(ui.sidebarCollapsed);
   const playlists = $derived(ownedPlaylists());
 
@@ -41,6 +44,7 @@
                 aria-current={ui.route.name === item.name ? 'page' : undefined}>
           <Icon name={item.icon} size={21} fill={false} />
           {#if !collapsed}<span>{item.label}</span>{/if}
+          {#if item.name === 'party' && pendingCount()}<span class="badge tnum" aria-label="{pendingCount()} requests">{pendingCount()}</span>{/if}
         </button>
       </li>
     {/each}
@@ -155,4 +159,6 @@
   }
   .pl-empty { margin: 0; padding: var(--s2) var(--s3); color: var(--text-3); font-size: 12.5px; }
   .pl-sk { height: 34px; border-radius: 10px; margin: 2px var(--s2); }
+  .badge { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: var(--accent); color: var(--accent-ink); }
+  .collapsed .badge { position: absolute; top: 4px; right: 4px; min-width: 16px; height: 16px; font-size: 10px; padding: 0 4px; }
 </style>
