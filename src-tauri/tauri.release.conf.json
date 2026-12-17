@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "../backend-dist/riddim-backend/": "backend/"
+    }
+  }
+}

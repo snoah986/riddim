@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en-GB">
+<head><meta charset="UTF-8" /><title>Riddim · gapless/crossfade check</title>
+<style>body{background:#050506;color:#fff;font:15px system-ui;padding:32px}pre{white-space:pre-wrap}</style></head>
+<body>
+<h1>Gapless / crossfade check</h1>
+<p>Plays two generated tones through Riddim's real audio engine and measures the join.
+Open with the dev server running: <code>http://127.0.0.1:5193/tools/engine-test.html</code>, then press Run.</p>
+<button id="run">Run</button>
+<pre id="out"></pre>
+<script type="module">
+import { AudioEngine } from '/src/lib/audio/engine.js';
+
+// A WAV of a continuous sine. Both files share phase-continuous frequency so a
+// perfect join is a flat level; any gap shows as a dip in the measured level.
+function tone(seconds, freq, rate = 48000) {
+  const n = Math.round(seconds * rate);
+  const buf = new ArrayBuffer(44 + n * 2);
+  const v = new DataView(buf);
+  const w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  w(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.sin(2 * Math.PI * freq * i / rate) * 0.5 * 32767, true);
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+}
+
+async function measure(mode, seconds) {
+  const engine = new AudioEngine();
+  engine.setVolume(1);
+  engine.setMode(mode, seconds);
+  const a = tone(4, 440), b = tone(4, 660); // different pitches: an equal-power fade keeps the level flat
+  await engine.load(a, { token: 'a' });
+  engine.preload(b, 'b');
+  const data = new Float32Array(2048);
+  const levels = [];
+  let advancedAt = null;
+  engine.addEventListener('advance', () => { advancedAt = performance.now(); });
+  const t0 = performance.now();
+  await new Promise((resolve) => {
+    const id = setInterval(() => {
+      engine.analyser.getFloatTimeDomainData(data);
+      let sum = 0; for (const x of data) sum += x * x;
+      levels.push({ t: performance.now() - t0, rms: Math.sqrt(sum / data.length) });
+      if (performance.now() - t0 > 6500) { clearInterval(id); resolve(); }
+    }, 5);
+  });
+  engine.pause();
+  const steady = levels.filter((l) => l.t > 500 && l.t < 3000).map((l) => l.rms);
+  const ref = steady.reduce((s, x) => s + x, 0) / steady.length;
+  const around = levels.filter((l) => l.t > 3200 && l.t < 4800);
+  const minRatio = Math.min(...around.map((l) => l.rms / ref));
+  return { mode, advanced: advancedAt !== null, minLevelAtJoin: +(minRatio * 100).toFixed(1) };
+}
+
+document.getElementById('run').onclick = async () => {
+  const out = document.getElementById('out');
+  out.textContent = 'Running gapless…\n';
+  const g = await measure('gapless');
+  out.textContent += JSON.stringify(g) + '\n';
+  out.textContent += 'Running crossfade 2s…\n';
+  const c = await measure('crossfade', 2);
+  out.textContent += JSON.stringify(c) + '\n';
+  const ok = g.advanced && g.minLevelAtJoin > 60 && c.advanced && c.minLevelAtJoin > 60;
+  out.textContent += ok ? 'PASS: no audible gap at either join.' : 'FAIL: the level dropped at a join (see minLevelAtJoin, % of steady level).';
+  window.__result = { g, c, ok };
+};
+</script>
+</body>
+</html>

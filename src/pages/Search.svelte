@@ -1,0 +1,170 @@
+<script>
+  import Icon from '../components/Icon.svelte';
+  import TrackRow from '../components/TrackRow.svelte';
+  import { search, setTab, setQuery } from '../lib/stores/search.svelte.js';
+  import { session, showWelcome } from '../lib/stores/session.svelte.js';
+  import { playQueue, playTrack } from '../lib/stores/player.svelte.js';
+  import { toast, openMenu } from '../lib/stores/ui.svelte.js';
+  import { trackMenu } from '../lib/menus.js';
+  import { art, toTrack } from '../lib/format.js';
+
+  const tabs = $derived([
+    ['all', 'All'], ['songs', 'Songs'], ['albums', 'Albums'], ['artists', 'Artists'], ['playlists', 'Playlists'], ['soundcloud', 'SoundCloud'],
+  ].filter(([id]) => session.authenticated || id === 'soundcloud' || id === 'all'));
+
+  const r = $derived(search.results);
+  const songs = $derived(search.tab === 'soundcloud' || !session.authenticated ? (search.soundcloud?.songs || []) : (r?.songs || []));
+  const top = $derived(r?.top);
+  const topTrack = $derived(top?.type === 'song' ? toTrack(top) : null);
+
+  function playFrom(list, i) { playQueue(list, i); }
+  function openItem(item) { toast(`${item.type[0].toUpperCase() + item.type.slice(1)} pages arrive in Stage 2`); }
+</script>
+
+<div class="page">
+  {#if !search.query.trim()}
+    <h1 class="display">Search</h1>
+    {#if search.recent.length}
+      <h3>Recent searches</h3>
+      <div class="chips">
+        {#each search.recent as q (q)}
+          <button class="chip" onclick={() => setQuery(q, { immediate: true })}>{q}</button>
+        {/each}
+      </div>
+    {:else}
+      <p class="muted">Type in the search bar above. Results appear as you type.</p>
+    {/if}
+  {:else}
+    <div class="tabs" role="tablist">
+      {#each tabs as [id, label] (id)}
+        <button role="tab" class="chip" class:sel={search.tab === id} aria-selected={search.tab === id} onclick={() => setTab(id)}>{label}</button>
+      {/each}
+    </div>
+
+    {#if !session.authenticated}
+      <div class="banner glass">
+        <span>Connect YouTube to search YouTube Music. SoundCloud results are shown below.</span>
+        <button class="btn-pill btn-accent" onclick={showWelcome}>Connect</button>
+      </div>
+    {/if}
+
+    {#if search.error}
+      <p class="muted">{search.error}</p>
+    {:else if search.loading && !songs.length}
+      <div class="sk-wrap">{#each Array(6) as _}<div class="skeleton sk"></div>{/each}</div>
+    {:else if (search.tab === 'soundcloud' || !session.authenticated) && search.soundcloud && !search.soundcloud.configured}
+      <p class="muted">SoundCloud isn’t set up on this PC, so there’s nothing to show here yet.</p>
+    {:else}
+      {#if search.tab === 'all' && session.authenticated && top}
+        <div class="top-grid">
+          <div class="top glass" role="button" tabindex="0"
+               onclick={() => (topTrack ? playTrack(topTrack) : openItem(top))}
+               onkeydown={(e) => e.key === 'Enter' && (topTrack ? playTrack(topTrack) : openItem(top))}
+               oncontextmenu={(e) => topTrack && openMenu(e, trackMenu(topTrack))}>
+            <img class:round={top.type === 'artist'} src={art(top.thumbnail, 320)} alt="" />
+            <div class="top-meta">
+              <span class="kind">Top result · {top.type}</span>
+              <strong class="display ellipsis">{top.title}</strong>
+              {#if top.artist && top.type !== 'artist'}<span class="muted ellipsis">{top.artist}</span>{/if}
+            </div>
+            <span class="bigplay"><Icon name="play" size={22} /></span>
+          </div>
+          <div class="list">
+            {#each songs.slice(0, 4) as t, i (t.videoId)}
+              <TrackRow track={t} compact showAlbum={false} onplay={() => playFrom(songs, i)} />
+            {/each}
+          </div>
+        </div>
+      {/if}
+
+      {#if search.tab === 'all' || search.tab === 'songs' || search.tab === 'soundcloud' || !session.authenticated}
+        {@const list = search.tab === 'all' && session.authenticated ? songs.slice(4) : songs}
+        {#if list.length}
+          {#if search.tab === 'all' && session.authenticated}<h3>Songs</h3>{/if}
+          <div class="rows">
+            {#each list as t, i (t.videoId + i)}
+              <TrackRow track={t} onplay={() => playFrom(list, i)} />
+            {/each}
+          </div>
+        {/if}
+      {/if}
+
+      {#each [['albums', 'Albums'], ['artists', 'Artists'], ['playlists', 'Playlists']] as [kind, label] (kind)}
+        {#if session.authenticated && (search.tab === 'all' || search.tab === kind) && r?.[kind]?.length}
+          <h3>{label}</h3>
+          <div class="cards" class:wrap={search.tab === kind}>
+            {#each r[kind] as item (item.id)}
+              <button class="card" onclick={() => openItem(item)}>
+                <div class="art" class:round={kind === 'artists'}>
+                  <img src={art(item.thumbnail, 320)} alt="" loading="lazy" />
+                </div>
+                <span class="ellipsis t">{item.title}</span>
+                {#if item.artist && kind !== 'artists'}<span class="ellipsis s">{item.artist}</span>{/if}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      {/each}
+
+      {#if !search.loading && !songs.length && !(r && (r.albums.length || r.artists.length || r.playlists.length))}
+        <p class="muted">No results for “{search.query}”.</p>
+      {/if}
+    {/if}
+  {/if}
+</div>
+
+<style>
+  .page { padding: var(--s6) var(--s8) var(--s12); display: grid; gap: var(--s4); align-content: start; }
+  h1 { font-size: var(--fs-h1); margin: var(--s4) 0 var(--s2); }
+  h3 { margin: var(--s6) 0 0; font-size: var(--fs-h3); font-weight: 650; }
+  .muted { color: var(--text-2); }
+  .chips, .tabs { display: flex; flex-wrap: wrap; gap: var(--s2); }
+  .chip {
+    height: 36px; padding: 0 var(--s4); border-radius: var(--r-pill);
+    background: rgb(255 255 255 / 0.08); border: 1px solid var(--glass-line);
+    font-weight: 600; font-size: 13.5px; color: var(--text-2);
+    transition: background var(--t-fast), color var(--t-fast);
+  }
+  .chip:hover { background: rgb(255 255 255 / 0.13); color: var(--text-1); }
+  .chip.sel { background: var(--text-1); color: #050506; border-color: transparent; }
+
+  .banner { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); padding: var(--s3) var(--s3) var(--s3) var(--s5); border-radius: 18px; }
+  .banner .btn-pill { height: 38px; }
+
+  .sk-wrap { display: grid; gap: var(--s2); }
+  .sk { height: 56px; }
+
+  .top-grid { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(0, 1.4fr); gap: var(--s6); margin-top: var(--s2); }
+  .top {
+    position: relative; display: grid; gap: var(--s4); padding: var(--s5); border-radius: var(--r-card);
+    background-color: rgb(255 255 255 / 0.05);
+    transition: background var(--t-fast), transform var(--t-fast) var(--ease-out);
+  }
+  .top:hover { background-color: rgb(255 255 255 / 0.09); }
+  .top img { width: 112px; height: 112px; border-radius: 16px; object-fit: cover; box-shadow: 0 12px 30px rgb(0 0 0 / 0.45); }
+  .top img.round { border-radius: 50%; }
+  .top-meta { display: grid; min-width: 0; gap: 2px; }
+  .top-meta strong { font-size: 30px; }
+  .kind { font-size: var(--fs-caption); text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-3); font-weight: 600; }
+  .bigplay {
+    position: absolute; right: var(--s5); bottom: var(--s5);
+    width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--accent); color: var(--accent-ink);
+    box-shadow: 0 10px 28px rgb(var(--accent-rgb) / 0.35);
+    opacity: 0; transform: translateY(8px); transition: opacity var(--t-fast), transform var(--t-page) var(--ease-spring);
+  }
+  .top:hover .bigplay { opacity: 1; transform: none; }
+  .list, .rows { display: grid; gap: 2px; align-content: start; }
+
+  .cards { display: grid; grid-auto-flow: column; grid-auto-columns: clamp(150px, 12vw, 210px); gap: var(--s5); overflow-x: auto; padding-bottom: var(--s2); scroll-snap-type: x proximity; scrollbar-width: none; }
+  .cards.wrap { grid-auto-flow: row; grid-template-columns: repeat(auto-fill, minmax(clamp(150px, 12vw, 210px), 1fr)); overflow: visible; }
+  .card { display: grid; gap: var(--s2); text-align: left; scroll-snap-align: start; }
+  .art { aspect-ratio: 1; border-radius: var(--r-card); overflow: hidden; background: rgb(255 255 255 / 0.05); transition: transform var(--t-page) var(--ease-spring), box-shadow var(--t-page); }
+  .art.round { border-radius: 50%; }
+  .art img { width: 100%; height: 100%; object-fit: cover; }
+  .card:hover .art { transform: translateY(-4px); box-shadow: 0 16px 36px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(var(--accent-rgb) / 0.25), 0 10px 40px rgb(var(--accent-rgb) / 0.18); }
+  .t { font-weight: 600; font-size: 14px; }
+  .s { font-size: 13px; color: var(--text-2); }
+
+  @media (max-width: 1100px) { .top-grid { grid-template-columns: 1fr; } }
+</style>

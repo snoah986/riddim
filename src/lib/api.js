@@ -1,0 +1,86 @@
+// Thin client for the Flask backend (backend/app.py). No routes are invented
+// here: every path below exists in app.py.
+//
+// Dev: Vite (5193) proxies /api and /media to Flask (5178), so requests are
+// same-origin. Packaged (Tauri): the page origin is tauri.localhost, which the
+// backend's CORS list allows, so we call 127.0.0.1:5178 directly.
+
+const isTauri = typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window);
+export const API_BASE = isTauri ? `http://127.0.0.1:${import.meta.env.VITE_BACKEND_PORT || 5178}` : '';
+
+/** Absolute URL for a backend path (audio proxy URLs come back relative). */
+export function apiUrl(path) {
+  if (!path) return path;
+  if (/^https?:/i.test(path)) return path;
+  return API_BASE + path;
+}
+
+export class ApiError extends Error {
+  constructor(message, status, body) {
+    super(message);
+    this.status = status;
+    this.body = body;
+  }
+}
+
+async function request(method, path, { body, query, signal, timeout = 20000 } = {}) {
+  const url = new URL(apiUrl(path), window.location.href);
+  if (query) for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, v);
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(new DOMException('Timed out', 'TimeoutError')), timeout);
+  signal?.addEventListener('abort', () => ctl.abort(signal.reason), { once: true });
+  let res;
+  try {
+    res = await fetch(url, {
+      method,
+      signal: ctl.signal,
+      headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError' && signal?.aborted) throw err;
+    throw new ApiError('Riddim can’t reach its engine. It may still be starting.', 0, null);
+  } finally {
+    clearTimeout(timer);
+  }
+  let data = null;
+  const text = await res.text();
+  try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+  if (!res.ok) throw new ApiError(friendly(res.status, data), res.status, data);
+  return data;
+}
+
+// Raw provider errors (Errno, tracebacks) never reach the screen.
+function friendly(status, data) {
+  if (status === 401 || status === 403) return 'That needs you to be signed in.';
+  if (status === 410) return 'That song isn’t available any more.';
+  if (status === 429) return 'Slow down a moment, then try again.';
+  const msg = typeof data?.error === 'string' ? data.error : '';
+  if (msg && msg.length < 140 && !/errno|traceback|exception|\(\[|Error:/i.test(msg)) return msg;
+  return 'Something went wrong. Try again.';
+}
+
+export const get = (path, query, opts) => request('GET', path, { ...opts, query });
+export const post = (path, body = {}, opts) => request('POST', path, { ...opts, body });
+export const del = (path, opts) => request('DELETE', path, opts);
+
+// ---- endpoints used by Stage 1 -------------------------------------------
+export const api = {
+  health: () => get('/api/health', null, { timeout: 4000 }),
+  account: () => get('/api/account'),
+  chromeStart: () => post('/api/auth/chrome/start'),
+  chromeStatus: () => get('/api/auth/chrome/status', null, { timeout: 5000 }),
+  chromeCancel: () => post('/api/auth/chrome/cancel'),
+  logout: () => post('/api/auth/logout'),
+
+  search: (q, filter, signal) => get('/api/search', { q, filter }, { signal }),
+  soundcloudSearch: (q, signal) => get('/api/soundcloud/search', { q }, { signal }),
+
+  stream: (id, signal) => get(`/api/stream/${encodeURIComponent(id)}`, null, { signal, timeout: 45000 }),
+  rate: (videoId, rating) => post('/api/track/rate', { video_id: videoId, rating }),
+  listen: (payload) => post('/api/track/listen', payload),
+  getPalette: (videoId) => get(`/api/palette/${encodeURIComponent(videoId)}`),
+  savePalette: (videoId, palette) => post(`/api/palette/${encodeURIComponent(videoId)}`, palette),
+  liked: () => get('/api/liked'),
+  settings: () => get('/api/settings'),
+};

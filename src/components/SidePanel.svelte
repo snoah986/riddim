@@ -1,0 +1,105 @@
+<script>
+  import Icon from './Icon.svelte';
+  import TrackRow from './TrackRow.svelte';
+  import { ui, togglePanel } from '../lib/stores/ui.svelte.js';
+  import { player, current, jumpTo, removeAt, moveItem, clearUpNext } from '../lib/stores/player.svelte.js';
+  import { trackMenu } from '../lib/menus.js';
+
+  const tabs = [
+    { id: 'queue', label: 'Queue' },
+    { id: 'lyrics', label: 'Lyrics' },
+    { id: 'now', label: 'Now Playing' },
+  ];
+
+  const upNext = $derived(player.queue.slice(player.index + 1).map((t, i) => ({ t, i: player.index + 1 + i })));
+  let dragFrom = $state(null);
+  let dragOver = $state(null);
+
+  function drop(to) {
+    if (dragFrom !== null && to !== null) moveItem(dragFrom, to);
+    dragFrom = dragOver = null;
+  }
+</script>
+
+<aside class="panel glass" aria-label="Side panel">
+  <header>
+    <div class="tabs" role="tablist">
+      {#each tabs as tab (tab.id)}
+        <button role="tab" aria-selected={ui.panelTab === tab.id} class:sel={ui.panelTab === tab.id} onclick={() => (ui.panelTab = tab.id)}>{tab.label}</button>
+      {/each}
+    </div>
+    <button class="icon-btn" onclick={() => togglePanel()} aria-label="Close panel"><Icon name="close" size={16} /></button>
+  </header>
+
+  {#if ui.panelTab === 'queue'}
+    <div class="body scroll">
+      {#if current()}
+        <h4>Now playing</h4>
+        <TrackRow track={current()} compact showAlbum={false} menuItems={trackMenu(current(), { inPlayer: true })} />
+        <div class="head">
+          <h4>Up next</h4>
+          {#if upNext.length}<button class="text" onclick={clearUpNext}>Clear</button>{/if}
+        </div>
+        {#if upNext.length}
+          <ul>
+            {#each upNext as { t, i } (t.videoId + ':' + i)}
+              <li
+                draggable="true"
+                class:over={dragOver === i}
+                class:dragging={dragFrom === i}
+                ondragstart={(e) => { dragFrom = i; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(i)); }}
+                ondragover={(e) => { e.preventDefault(); dragOver = i; }}
+                ondragleave={() => dragOver === i && (dragOver = null)}
+                ondrop={(e) => { e.preventDefault(); drop(i); }}
+                ondragend={() => (dragFrom = dragOver = null)}
+              >
+                <TrackRow track={t} compact showAlbum={false} onplay={() => jumpTo(i)}>
+                  <button class="icon-btn rm" onclick={(e) => { e.stopPropagation(); removeAt(i); }} aria-label="Remove from queue"><Icon name="close" size={14} /></button>
+                </TrackRow>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="empty">Nothing queued. Right-click a song and choose <b>Play next</b> or <b>Add to queue</b>.</p>
+        {/if}
+        <p class="note">Autoplay of similar songs arrives with the Sound sheet in Stage 4.</p>
+      {:else}
+        <p class="empty">Your queue is empty. Play something and it shows up here.</p>
+      {/if}
+    </div>
+  {:else}
+    <div class="body soon">
+      <Icon name={ui.panelTab === 'lyrics' ? 'lyrics' : 'music'} size={28} />
+      <p>{ui.panelTab === 'lyrics' ? 'Synced word-by-word lyrics' : 'Now Playing'} arrive in Stage 3.</p>
+    </div>
+  {/if}
+</aside>
+
+<style>
+  .panel {
+    width: var(--panel-w); height: 100%;
+    border-radius: var(--r-panel);
+    display: flex; flex-direction: column;
+    background-color: rgb(14 14 16 / 0.5);
+    overflow: hidden;
+  }
+  header { display: flex; align-items: center; gap: var(--s2); padding: var(--s3) var(--s3) var(--s2); }
+  .tabs { flex: 1; display: flex; gap: 2px; padding: 3px; background: rgb(255 255 255 / 0.06); border-radius: var(--r-pill); }
+  .tabs button { flex: 1; height: 32px; border-radius: var(--r-pill); font-size: 12.5px; font-weight: 600; color: var(--text-2); white-space: nowrap; transition: background var(--t-fast), color var(--t-fast); }
+  .tabs button.sel { background: rgb(255 255 255 / 0.14); color: var(--text-1); }
+  .body { flex: 1; padding: 0 var(--s2) var(--s4); }
+  h4 { margin: var(--s4) var(--s3) var(--s2); font-size: var(--fs-caption); text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-3); }
+  .head { display: flex; align-items: center; justify-content: space-between; padding-right: var(--s3); }
+  .text { color: var(--text-2); font-size: 12.5px; font-weight: 600; margin-top: var(--s2); }
+  .text:hover { color: var(--text-1); }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { border-radius: var(--r-row); transition: box-shadow var(--t-fast); }
+  li.over { box-shadow: inset 0 2px 0 var(--accent); }
+  li.dragging { opacity: 0.4; }
+  .rm { width: 28px; height: 28px; opacity: 0; }
+  li:hover .rm { opacity: 1; }
+  .empty, .note { color: var(--text-3); font-size: 13px; padding: 0 var(--s3); }
+  .empty b { color: var(--text-2); }
+  .note { margin-top: var(--s6); font-size: 12px; }
+  .soon { display: grid; place-content: center; justify-items: center; gap: var(--s2); color: var(--text-3); text-align: center; }
+</style>

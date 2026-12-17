@@ -1,0 +1,58 @@
+/** "3:45" / "1:02:03" / 225 → seconds. */
+export function toSeconds(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  const parts = String(value || '').trim().split(':').map(Number);
+  if (!parts.length || parts.some((n) => !Number.isFinite(n))) return 0;
+  return parts.reduce((acc, n) => acc * 60 + n, 0);
+}
+
+/** seconds → "3:05" or "1:02:03". */
+export function clock(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${r}` : `${m}:${r}`;
+}
+
+/** Larger YouTube artwork from a thumbnail URL. */
+export function art(url, size = 544) {
+  if (!url) return url;
+  if (/googleusercontent\.com|ggpht\.com/.test(url)) return url.replace(/=w\d+-h\d+[^&?#]*/, `=w${size}-h${size}-l90-rj`);
+  return url;
+}
+
+export function bytes(n) {
+  const v = Number(n) || 0;
+  if (v < 1024 ** 2) return `${Math.max(1, Math.round(v / 1024))} KB`;
+  if (v < 1024 ** 3) return `${(v / 1024 ** 2).toFixed(1)} MB`;
+  return `${(v / 1024 ** 3).toFixed(2)} GB`;
+}
+
+/** Normalise any song-shaped payload from the backend into one track object. */
+export function toTrack(item) {
+  if (!item) return null;
+  const videoId = item.videoId || item.id;
+  if (!videoId || !item.title) return null;
+  return {
+    videoId: String(videoId),
+    title: item.title,
+    artist: item.artist || '',
+    artistId: item.artistId || null,
+    album: item.album || '',
+    albumId: item.albumId || null,
+    thumbnail: item.thumbnail || item.artwork || null,
+    duration: toSeconds(item.duration),
+    source: item.source || 'youtube',
+  };
+}
+
+export function greeting(name, date = new Date()) {
+  const hour = Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hourCycle: 'h23', timeZone: 'Europe/London' }).format(date));
+  const first = (name || '').split(' ')[0];
+  const who = first ? `, ${first}` : '';
+  if (hour < 5) return `Late one${who}?`;
+  if (hour < 12) return `Good morning${who}`;
+  if (hour < 18) return `Good afternoon${who}`;
+  return `Good evening${who}`;
+}

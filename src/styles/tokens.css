@@ -1,0 +1,84 @@
+/* Riddim design tokens. Album-tinted values are written at runtime by
+   src/lib/stores/theme.svelte.js; the values here are the idle fallback. */
+:root {
+  /* Base */
+  --bg: #050506;
+  --accent-fallback: #5cc8ff;
+
+  /* Live album tint (overwritten while a song plays) */
+  --accent: #5cc8ff;            /* clamped bright, readable on the wash */
+  --accent-rgb: 92 200 255;
+  --accent-ink: #04131c;        /* text/icon colour on top of --accent */
+  --wash-1: 5 5 6;              /* gradient stops for the ambient wash */
+  --wash-2: 5 5 6;
+  --wash-3: 5 5 6;
+  --wash-opacity: 0;            /* 0 = pure OLED black (nothing playing) */
+
+  /* Glass */
+  --glass: rgb(255 255 255 / 0.07);
+  --glass-strong: rgb(255 255 255 / 0.11);
+  --glass-hover: rgb(255 255 255 / 0.14);
+  --glass-line: rgb(255 255 255 / 0.12);
+  --glass-blur: 28px;
+  --glass-tint: rgb(var(--accent-rgb) / 0.06);
+  --shadow-float: 0 18px 50px -12px rgb(0 0 0 / 0.65), 0 2px 8px rgb(0 0 0 / 0.35);
+
+  /* Text */
+  --text-1: rgb(255 255 255 / 1);
+  --text-2: rgb(255 255 255 / 0.7);
+  --text-3: rgb(255 255 255 / 0.45);
+  --danger: #ff6b6b;
+
+  /* Type */
+  --font: 'Inter Variable', Inter, 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+  --display: 'opsz' 32;         /* Inter Display optical size */
+  --text: 'opsz' 14;
+  --fs-display: clamp(56px, 5.2vw, 96px);
+  --fs-h1: 40px;
+  --fs-h2: 28px;
+  --fs-h3: 20px;
+  --fs-body: 15px;
+  --fs-small: 13px;
+  --fs-caption: 12px;
+
+  /* Shape: soft and airy */
+  --r-card: 20px;
+  --r-panel: 24px;
+  --r-pill: 999px;
+  --r-row: 14px;
+
+  /* Spacing (4px base); Compact density shrinks --space */
+  --space: 4px;
+  --s1: calc(var(--space) * 1);
+  --s2: calc(var(--space) * 2);
+  --s3: calc(var(--space) * 3);
+  --s4: calc(var(--space) * 4);
+  --s5: calc(var(--space) * 5);
+  --s6: calc(var(--space) * 6);
+  --s8: calc(var(--space) * 8);
+  --s10: calc(var(--space) * 10);
+  --s12: calc(var(--space) * 12);
+
+  /* Layout */
+  --titlebar-h: 56px;
+  --sidebar-w: 240px;
+  --sidebar-rail-w: 72px;
+  --panel-w: 360px;
+  --player-h: 84px;
+  --player-gap: 16px;
+
+  /* Motion: fluid and springy */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: linear(0, 0.006, 0.025 2.8%, 0.101 6.1%, 0.539 18.9%, 0.721 25.3%, 0.849 31.5%,
+    0.937 38.1%, 0.968 41.8%, 0.991 45.7%, 1.006 50.1%, 1.015 55%, 1.017 63.9%, 1.001 85.6%, 1);
+  --t-fast: 140ms;
+  --t-page: 220ms;
+  --t-panel: 420ms;
+  --t-wash: 800ms;
+}
+
+:root[data-density='compact'] { --space: 3.25px; --player-h: 76px; --titlebar-h: 52px; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --t-fast: 1ms; --t-page: 1ms; --t-panel: 1ms; --t-wash: 1ms; --ease-spring: linear; }
+}

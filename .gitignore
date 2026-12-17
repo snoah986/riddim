@@ -1,0 +1,12 @@
+node_modules/
+dist/
+backend-dist/
+build/
+*.spec
+src-tauri/target/
+src-tauri/gen/
+__pycache__/
+.pytest_cache/
+.venv/
+.riddim-deps/
+scripts/riddim-launch.log
