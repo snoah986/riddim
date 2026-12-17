@@ -117,7 +117,7 @@
 
 <svelte:window onkeydown={onKey} onresize={onResize} oncontextmenu={onContextMenu} ondragstart={onDragStart} />
 
-<Ambient pulse={prefs.pulse} />
+<Ambient pulse={prefs.pulse} video={prefs.videoBackdrop && session.phase === 'app'} />
 
 {#if session.phase === 'booting'}
   <div class="boot"><img src="/riddim-mark.svg" alt="" width="56" height="56" /></div>

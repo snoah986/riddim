@@ -49,11 +49,64 @@ export function finishLines(raw, duration) {
       for (let j = 0; j < line.words.length; j++) {
         const w = line.words[j];
         if (w.end === null || w.end <= w.start) w.end = j + 1 < line.words.length ? line.words[j + 1].start : line.end;
+        w.letters = letterTimes(w.text, w.start, w.end);
       }
     }
     line.gapAfter = i + 1 < lines.length ? Math.max(0, lines[i + 1].start - line.end) : 0;
   }
   return lines;
+}
+
+// ---- letter timing ---------------------------------------------------------------
+// Sources time words, not letters, so each word's span is shared out between its
+// letters. Sung vowels are held, so they get a bigger share than consonants;
+// punctuation gets none and lights with the letter before it. It's an estimate
+// inside the word, but the word edges themselves stay exact.
+
+const VOWEL = /[aeiouyàáâãäåæèéêëìíîïòóôõöøùúûüýÿœ]/i;
+const LATIN = /[a-z\u00c0-\u024f]/i;
+const PUNCT = /^[\p{P}\p{S}]$/u;
+
+const segmenter = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+
+/** Split text into user-visible characters (keeps emoji and accents whole). */
+export function graphemes(text) {
+  if (segmenter) return Array.from(segmenter.segment(text), (s) => s.segment);
+  return Array.from(text);
+}
+
+function weight(ch) {
+  if (/\s/.test(ch) || PUNCT.test(ch)) return 0;
+  if (VOWEL.test(ch)) return 2.2;
+  if (LATIN.test(ch)) return 1;
+  return 1.6; // CJK, Hangul, etc.: one syllable per character
+}
+
+/**
+ * Share a word's time between its letters.
+ * @returns {{ ch: string, start: number, end: number }[]}
+ */
+export function letterTimes(text, start, end) {
+  const chars = graphemes(text);
+  const weights = chars.map(weight);
+  const total = weights.reduce((a, b) => a + b, 0);
+  const span = Math.max(0, end - start);
+  let t = start;
+  return chars.map((ch, i) => {
+    const share = total > 0 ? (weights[i] / total) * span : span / chars.length;
+    const letter = { ch, start: t, end: t + share };
+    t += share;
+    return letter;
+  });
+}
+
+/** Index of the letter being sung at time t inside a word, or -1. */
+export function letterAt(letters, t) {
+  for (let i = 0; i < letters.length; i++) {
+    const l = letters[i];
+    if (l.end > l.start && t >= l.start && t < l.end) return i;
+  }
+  return -1;
 }
 
 function query(track) {

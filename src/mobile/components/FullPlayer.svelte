@@ -30,7 +30,8 @@
   let drag = $state(0);
   let stage = $state();
 
-  // The backdrop loop plays only while the player is open.
+  // The backdrop loop (a clip of the song's own video) plays only while the
+  // player is open; it stays on, dimmer and softer, behind the lyrics.
   $effect(() => {
     if (!stage) return;
     if (S.stageUrl && S.playerOpen) stage.play().catch(() => {});
@@ -41,7 +42,8 @@
 </script>
 
 <section class="player" class:open={S.playerOpen} aria-hidden={!S.playerOpen} aria-label="Now playing" style:--drag="{Math.max(0, drag)}px">
-  <video id="stage" class="stage" class:on={!!S.stageUrl && !S.lyricsView} src={S.stageUrl || undefined} muted loop playsinline preload="none" bind:this={stage}></video>
+  <video id="stage" class="stage" class:on={!!S.stageUrl} class:dim={S.lyricsView} src={S.stageUrl || undefined} muted loop playsinline preload="none" bind:this={stage}></video>
+  <div class="tint" class:on={!!S.stageUrl}></div>
   <div class="veil"></div>
 
   <div class="grab" use:swipe={{ onmove: (dy) => { drag = dy; }, onend: (dy, v) => { drag = 0; if (dy > 110 || v > 0.6) closePlayer(); } }}>
@@ -126,9 +128,21 @@
     opacity: var(--wash-opacity); transition: opacity var(--t-wash) var(--ease-out);
   }
   .stage { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 900ms var(--ease-out); }
-  .stage.on { opacity: 0.55; }
+  .stage.on { opacity: 0.7; }
+  .stage.on.dim { opacity: 0.4; filter: blur(6px); }
+  /* Album tint over the video: the clip keeps its light and shade, the cover sets the hue. */
+  .tint {
+    position: absolute; inset: 0; z-index: 0; pointer-events: none; opacity: 0;
+    background:
+      radial-gradient(120% 70% at 20% 0%, rgb(var(--wash-1) / 1) 0%, transparent 70%),
+      radial-gradient(100% 60% at 100% 45%, rgb(var(--wash-2) / 1) 0%, transparent 75%),
+      rgb(var(--accent-rgb) / 1);
+    mix-blend-mode: color;
+    transition: opacity 900ms var(--ease-out);
+  }
+  .tint.on { opacity: 0.4; }
   .veil { position: absolute; inset: 0; z-index: 0; background: linear-gradient(rgb(5 5 6 / 0.15), rgb(5 5 6 / 0) 30%, rgb(5 5 6 / 0.55) 75%, rgb(5 5 6 / 0.85)); pointer-events: none; }
-  .player > :not(.stage):not(.veil) { position: relative; z-index: 1; }
+  .player > :not(.stage):not(.veil):not(.tint) { position: relative; z-index: 1; }
 
   .grab { flex: 1; min-height: 0; display: flex; flex-direction: column; touch-action: pan-x; }
   .top { display: flex; align-items: center; justify-content: space-between; padding: calc(var(--safe-top) + 4px) var(--m-pad) 6px; }

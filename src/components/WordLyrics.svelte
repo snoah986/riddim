@@ -1,12 +1,13 @@
 <script>
-  // Synced lyrics. Word-by-word fill in a brightened album tint, line timing
-  // fallback, unsynced text fallback. Click a word (or a line) to seek.
+  // Synced lyrics. Letter-by-letter fill in a brightened album tint, with the
+  // letter being sung lifted and lit; line timing fallback, unsynced text
+  // fallback. Click a word (or a line) to seek.
   //
-  // Performance: the active line index is reactive, but per-word fill is written
-  // straight to CSS custom properties from one requestAnimationFrame loop, so
-  // nothing re-renders at 60fps.
+  // Performance: the active line index is reactive, but per-letter fill and the
+  // lit letter are written straight to the DOM from one requestAnimationFrame
+  // loop, and only for the active line, so nothing re-renders at 60fps.
   import { onMount, tick, untrack } from 'svelte';
-  import { lineAt, progress, GAP_DOTS_SECONDS } from '../lib/lyrics.js';
+  import { lineAt, letterAt, progress, GAP_DOTS_SECONDS } from '../lib/lyrics.js';
 
   // The clock and the seek action come from the caller, so the phone app can
   // use this component with its own player (LyricsPanel passes the desktop's).
@@ -21,6 +22,18 @@
   let gap = $state(null); // { after: index, start, end } while an instrumental gap is on
   let userScrolledAt = 0;
   let lineEls = [];
+  let hot = null; // the lit letter's element
+
+  function setP(el, value) {
+    const v = value.toFixed(3);
+    if (el._p !== v) { el._p = v; el.style.setProperty('--p', v); }
+  }
+  function light(el) {
+    if (el === hot) return;
+    hot?.classList.remove('hot');
+    hot = el;
+    el?.classList.add('hot');
+  }
 
   function now() {
     const t = clock();
@@ -49,7 +62,8 @@
     if ((g?.after ?? null) !== (gap?.after ?? null)) gap = g;
     if (g && scroller) scroller.style.setProperty('--gap-p', String(progress(g.start, g.end - 0.25, t)));
 
-    // Word / line fill for the active line.
+    // Letter / line fill for the active line.
+    let lit = null;
     if (i >= 0) {
       const el = lineEls[i];
       const line = lines[i];
@@ -57,13 +71,25 @@
         const spans = el.querySelectorAll('.w');
         for (let j = 0; j < spans.length && j < line.words.length; j++) {
           const w = line.words[j];
-          spans[j].style.setProperty('--p', progress(w.start, w.end, t).toFixed(3));
+          const span = spans[j];
+          setP(span, progress(w.start, w.end, t));
+          const letters = w.letters;
+          if (!letters) continue;
+          const cs = span.children;
+          if (t >= w.start && t < w.end) {
+            const k = letterAt(letters, t);
+            if (k >= 0 && cs[k]) lit = cs[k];
+          }
+          for (let k = 0; k < cs.length && k < letters.length; k++) {
+            setP(cs[k], progress(letters[k].start, letters[k].end, t));
+          }
         }
       } else if (el) {
         // Line timing only: light the whole line; there's no word timing to sweep.
         el.querySelector('.w')?.style.setProperty('--p', '1');
       }
     }
+    light(lit);
   }
 
   onMount(() => {
@@ -77,7 +103,7 @@
   $effect(() => {
     lines;
     untrack(() => {
-      active = -1; gap = null; userScrolledAt = 0;
+      active = -1; gap = null; userScrolledAt = 0; hot = null;
       tick().then(() => { if (timed) { paint(now()); centre(active, false); } });
     });
   });
@@ -120,7 +146,7 @@
         {#if line.words}
           {#each line.words as w}
             <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-            <span class="w" style:--p={i < active ? 1 : 0} onclick={(e) => seekTo(e, w.start)}>{w.text}</span>{' '}
+            <span class="w" onclick={(e) => seekTo(e, w.start)}>{#if w.letters}{#each w.letters as c}<span class="c">{c.ch}</span>{/each}{:else}{w.text}{/if}</span>{' '}
           {/each}
         {:else}
           <span class="w">{line.text}</span>
@@ -165,9 +191,16 @@
   .line.future { opacity: 0.8; }
   .line.now { transform: scale(1.03); }
 
-  /* Word fill: gradient clipped to text; --p drives the sweep. */
+  /* Fill: gradient clipped to text; --p drives the sweep. With letter timing
+     each letter sweeps on its own, and the letter being sung (.hot) lifts and
+     glows; words without letters (line timing) sweep as one. */
   .line .w {
     --p: 0;
+    cursor: pointer;
+    border-radius: 6px;
+  }
+  .line .w:has(.c) { white-space: nowrap; }
+  .line .w:not(:has(.c)), .line .c {
     background-image: linear-gradient(90deg,
       var(--fill) calc(var(--p) * 100% - 6%),
       var(--dim) calc(var(--p) * 100% + 6%));
@@ -175,14 +208,24 @@
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
-    cursor: pointer;
-    border-radius: 6px;
-    transition: text-shadow 300ms;
   }
-  .line.past .w { background-image: none; color: var(--past); }
-  .line.future .w { background-image: none; color: var(--dim); }
-  .line.now .w { text-shadow: 0 0 calc(var(--p) * 18px) rgb(var(--accent-rgb) / calc(var(--p) * 0.35)); }
+  .line .c {
+    --p: 0;
+    display: inline-block;
+    transform-origin: 50% 80%;
+    transition: transform 160ms var(--ease-out), text-shadow 200ms;
+  }
+  .line.past .w, .line.past .c { background-image: none; color: var(--past); }
+  .line.future .w, .line.future .c { background-image: none; color: var(--dim); }
+  .line.now .w:not(:has(.c)) { text-shadow: 0 0 calc(var(--p) * 18px) rgb(var(--accent-rgb) / calc(var(--p) * 0.35)); }
+  .line.now .c { text-shadow: 0 0 calc(var(--p) * 14px) rgb(var(--accent-rgb) / calc(var(--p) * 0.3)); }
   .line.now:not(.words) .w { text-shadow: none; }
+  .line.now .c:global(.hot) {
+    background-image: none;
+    color: #fff;
+    transform: translateY(-0.07em) scale(1.16);
+    text-shadow: 0 0 0.35em rgb(var(--accent-rgb) / 0.95), 0 0 0.9em rgb(var(--accent-rgb) / 0.55);
+  }
   .line .w:hover { text-decoration: underline; text-decoration-color: rgb(255 255 255 / 0.25); text-underline-offset: 0.18em; }
 
   /* Panel size */
@@ -221,7 +264,8 @@
   .stage .plain p { font-size: clamp(20px, 1.6vw, 30px); }
 
   @media (prefers-reduced-motion: reduce) {
-    .line { transition: none; }
+    .line, .line .c { transition: none; }
+    .line.now .c:global(.hot) { transform: none; }
     .dots i { animation: none; opacity: 0.6; }
   }
 </style>
