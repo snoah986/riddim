@@ -1,5 +1,6 @@
 <script>
   import PhoneButton from './PhoneButton.svelte';
+  import UpdatePill from './UpdatePill.svelte';
   import Icon from './Icon.svelte';
   import SearchField from './SearchField.svelte';
   import AvatarMenu from './AvatarMenu.svelte';
@@ -36,6 +37,7 @@
   </div>
 
   <div class="right" data-tauri-drag-region>
+    <UpdatePill />
     <PhoneButton />
     <AvatarMenu />
     {#if win}

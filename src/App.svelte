@@ -28,6 +28,7 @@
   import { settingsUi, openSettings, prefs } from './lib/stores/settings.svelte.js';
   import { np, toggleNowPlaying, toggleTheatre, openNowPlaying } from './lib/stores/nowplaying.svelte.js';
   import { session, boot } from './lib/stores/session.svelte.js';
+  import { initUpdates } from './lib/stores/update.svelte.js';
   import { loadPlaylists, loadFavoriteArtists, playlistDialog } from './lib/stores/library.svelte.js';
   import { ui, nav, go, goBack, goForward, togglePanel, menu } from './lib/stores/ui.svelte.js';
   import {
@@ -46,6 +47,7 @@
   onMount(() => {
     boot();
     initParty();
+    initUpdates();
     // When the engine comes back after a drop, refresh what the sidebar shows.
     const off = onReconnect(() => { loadPlaylists(); if (session.authenticated) loadLikes(); });
     // Pause CSS animation while the window is hidden (spec §2: motion pauses when hidden).

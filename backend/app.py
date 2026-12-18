@@ -72,6 +72,7 @@ try:
     from .tunnel import TUNNEL_MANAGER
     from .remote_access import RemoteAccess
     from .registry import DeviceRegistry
+    from .updater import Updater, wait_for_predecessor, watch_shell
 except ImportError:
     from matcher import backfill_listens, ingest_track
     from providers.soundcloud import SoundCloudProvider
@@ -81,6 +82,7 @@ except ImportError:
     from tunnel import TUNNEL_MANAGER
     from remote_access import RemoteAccess
     from registry import DeviceRegistry
+    from updater import Updater, wait_for_predecessor, watch_shell
 
 
 app = Flask(__name__)
@@ -242,7 +244,8 @@ def _party_guest_ok():
 
 
 ROOT = Path(__file__).resolve().parent.parent
-UPDATE_LOCK = threading.Lock()
+UPDATER = Updater(ROOT, Path(__file__).resolve(), int(os.environ.get("YTM_BACKEND_PORT", 5178)))
+UPDATER.on_exit = lambda: TUNNEL_MANAGER.stop()
 
 
 @app.get("/api/party/state")
@@ -2403,92 +2406,33 @@ def system_update_nonce():
     return jsonify({"nonce": _issue_update_nonce(), "expires_in": UPDATE_NONCE_TTL})
 
 
+@app.get("/api/system/update/check")
+@local_only
+def system_update_check():
+    """Is there a newer Riddim on GitHub? Fetches, never changes files."""
+    return jsonify(UPDATER.check(fetch=request.args.get("fetch", "1") != "0"))
+
+
+@app.get("/api/system/update/status")
+@local_only
+def system_update_status():
+    """Progress of a running update, and the commit this backend runs."""
+    return jsonify(UPDATER.status())
+
+
 @app.post("/api/system/update")
 @local_only
 def trigger_system_update():
-    """Local shell only, and only with a nonce the UI just asked for."""
+    """Start an update (see backend/updater.py). Local shell only, with a
+    nonce the UI just asked for, so a web page can't trigger it."""
     if not _consume_update_nonce(request.headers.get("X-Update-Nonce")):
         return jsonify({"success": False, "code": "bad_nonce",
                         "message": "Refresh the app and try the update again."}), 403
-
-    """Fetch and fast-forward a source checkout, returning real update state.
-
-    Packaged builds normally use Tauri's signed updater. This bridge is for
-    source/dev installs: it refuses to touch a dirty or diverged checkout, so
-    clicking the button can never overwrite local work or create a merge.
-    """
-    if not UPDATE_LOCK.acquire(blocking=False):
-        return jsonify({"success": False, "code": "update_in_progress", "message": "An update is already in progress."}), 409
-
-    def run_git(*args, timeout=15):
-        return subprocess.run(
-            ["git", *args],
-            cwd=str(ROOT),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            check=False,
-        )
-
-    try:
-        if not (ROOT / ".git").exists():
-            return jsonify({
-                "success": False,
-                "code": "git_unavailable",
-                "message": "This packaged install is not a Git checkout; use the signed desktop updater.",
-            }), 503
-
-        status = run_git("status", "--porcelain=v1")
-        if status.returncode != 0:
-            return jsonify({"success": False, "code": "git_status_failed", "message": status.stderr.strip() or "Could not inspect the checkout."}), 500
-        if status.stdout.strip():
-            return jsonify({
-                "success": False,
-                "code": "dirty_checkout",
-                "message": "Update blocked: commit or stash local changes before updating.",
-                "changed_files": status.stdout.splitlines()[:50],
-            }), 409
-
-        branch = run_git("branch", "--show-current").stdout.strip()
-        upstream = run_git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
-        if upstream.returncode != 0 or not upstream.stdout.strip():
-            return jsonify({"success": False, "code": "no_upstream", "message": "Update blocked: the current branch has no remote tracking branch."}), 409
-        upstream_name = upstream.stdout.strip()
-
-        fetch = run_git("fetch", "--prune", "origin", timeout=15)
-        if fetch.returncode != 0:
-            return jsonify({"success": False, "code": "fetch_failed", "message": "Failed to contact the remote repository.", "error": fetch.stderr.strip()[:1000]}), 502
-
-        counts = run_git("rev-list", "--left-right", "--count", f"HEAD...{upstream_name}")
-        if counts.returncode != 0:
-            return jsonify({"success": False, "code": "compare_failed", "message": "Could not compare local and remote commits."}), 500
-        try:
-            ahead, behind = (int(value) for value in counts.stdout.split())
-        except (TypeError, ValueError):
-            return jsonify({"success": False, "code": "compare_failed", "message": "Could not parse local and remote commit counts."}), 500
-
-        current = run_git("rev-parse", "--short", "HEAD").stdout.strip()
-        if behind == 0:
-            return jsonify({"success": True, "updated": False, "commit": current, "branch": branch, "ahead": ahead, "behind": behind, "message": "App is already up to date."})
-        if ahead:
-            return jsonify({"success": False, "code": "diverged_history", "message": "Update blocked: local and remote history have diverged; resolve it manually.", "branch": branch, "ahead": ahead, "behind": behind}), 409
-
-        pull = run_git("pull", "--ff-only", timeout=30)
-        if pull.returncode != 0:
-            return jsonify({"success": False, "code": "pull_failed", "message": "Fast-forward update failed; no files were changed.", "error": pull.stderr.strip()[:1000]}), 409
-        commit = run_git("rev-parse", "--short", "HEAD").stdout.strip()
-        return jsonify({"success": True, "updated": True, "commit": commit, "branch": branch, "ahead": 0, "behind": 0, "message": f"Updated successfully to commit {commit}. Reload to apply."})
-    except subprocess.TimeoutExpired:
-        return jsonify({"success": False, "code": "update_timeout", "message": "Update timed out."}), 504
-    except FileNotFoundError:
-        return jsonify({"success": False, "code": "git_unavailable", "message": "Git is not installed; use the signed desktop updater."}), 503
-    except Exception as error:
-        traceback.print_exc()
-        return jsonify({"success": False, "code": "update_failed", "message": str(error)}), 500
-    finally:
-        UPDATE_LOCK.release()
+    if UPDATER.mode != "source":
+        return jsonify({"success": False, "code": "packaged",
+                        "message": "This install updates through the Riddim installer."}), 409
+    ok, message = UPDATER.start()
+    return jsonify({"success": ok, "message": message, "status": UPDATER.status()}), (202 if ok else 409)
 
 
 @app.post("/api/auth/logout")
@@ -6407,6 +6351,8 @@ if __name__ == "__main__":
     port = int(os.environ.get("YTM_BACKEND_PORT", 5178))
     # Two players on one port each keep their own state, and then the phone and
     # the desktop disagree about the song. Refuse to start a second one.
+    # After "Update now" the old backend starts this one and then exits.
+    wait_for_predecessor(port_in_use, port)
     if os.environ.get("YTM_ALLOW_SECOND") != "1" and port_in_use(port):
         print(f"A player is already running on port {port}. Stop it first.", flush=True)
         raise SystemExit(0)
@@ -6418,6 +6364,12 @@ if __name__ == "__main__":
     signal.signal(signal.SIGINT, stop_tunnel)
     if hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, stop_tunnel)
+    # Leave with the desktop shell, even after a self-restart (see updater.py).
+    def _shell_gone():
+        TUNNEL_MANAGER.stop()
+        os._exit(0)
+
+    watch_shell(_shell_gone)
     # A desktop restart must not break a paired phone: bring the public link
     # and the registry back if phone control was on when the app closed.
     if REMOTE_ACCESS.enabled:

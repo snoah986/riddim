@@ -95,7 +95,7 @@ export async function playShuffled(tracks) {
   await loadCurrent();
 }
 
-async function loadCurrent({ autoplay = true } = {}) {
+async function loadCurrent({ autoplay = true, startAt = 0 } = {}) {
   const track = current();
   if (!track) return;
   const seq = ++loadSeq;
@@ -107,7 +107,7 @@ async function loadCurrent({ autoplay = true } = {}) {
   try {
     const url = await streamUrl(track);
     if (seq !== loadSeq) return;
-    await engine.load(url, { token: keyOf(track) + '#' + seq, autoplay });
+    await engine.load(url, { token: keyOf(track) + '#' + seq, autoplay, startAt });
   } catch (err) {
     if (seq !== loadSeq) return;
     player.waiting = false;
@@ -238,6 +238,16 @@ export function clearUpNext() {
 }
 
 export function jumpTo(i) { player.index = i; loadCurrent(); }
+
+/** Put back the queue and position saved before an update reload. */
+export async function restoreSession({ queue, index, position = 0, playing = false }) {
+  const list = (queue || []).filter(Boolean);
+  if (!list.length || player.queue.length) return;
+  player.original = null;
+  player.queue = list;
+  player.index = Math.min(Math.max(0, index | 0), list.length - 1);
+  await loadCurrent({ autoplay: playing, startAt: position > 1 ? position : 0 });
+}
 
 // ---- gapless preparation -----------------------------------------------------
 let preparedFor = null;

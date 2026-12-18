@@ -15,13 +15,14 @@
   import { post } from '../lib/api.js';
   import { bytes } from '../lib/format.js';
   import { party, setPartyMode } from '../lib/stores/party.svelte.js';
+  import { update, checkForUpdates, startUpdate } from '../lib/stores/update.svelte.js';
 
   const version = '0.1.0';
   const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
   let confirmSignOut = $state(false);
   let confirmClear = $state(false);
 
-  onMount(() => { loadBackendSettings(); loadAutostart(); });
+  onMount(() => { loadBackendSettings(); loadAutostart(); if (!update.checkedAt) checkForUpdates(); });
 
   function onKey(e) { if (e.key === 'Escape') { e.stopPropagation(); closeSettings(); } }
 
@@ -183,8 +184,27 @@
         <h3>About</h3>
         <div class="about">
           <img src="/riddim-mark.svg" alt="" width="56" height="56" />
-          <div><strong class="display">Riddim</strong><small>Version {version}</small></div>
+          <div><strong class="display">Riddim</strong><small>Version {version}{update.current ? ` · build ${update.current}` : ''}</small></div>
         </div>
+        <div class="item">
+          <div>
+            <strong>Updates</strong>
+            <small>{update.running ? `${update.step || 'Updating'}… Riddim reloads by itself when it’s done.`
+              : update.checking ? 'Checking GitHub…'
+              : update.checkedAt ? update.message
+              : 'Riddim checks for updates in the background.'}</small>
+          </div>
+          {#if update.canUpdate || update.running}
+            <button class="btn-pill btn-accent" disabled={update.running} onclick={startUpdate}>{update.running ? 'Updating…' : 'Update now'}</button>
+          {:else}
+            <button class="btn-pill btn-glass" disabled={update.checking} onclick={() => checkForUpdates({ quiet: false })}>Check for updates</button>
+          {/if}
+        </div>
+        {#if update.commits.length && update.canUpdate}
+          <ul class="changes">
+            {#each update.commits as c (c.id)}<li>{c.title}</li>{/each}
+          </ul>
+        {/if}
         <p class="note">Contact: teerose017@gmail.com</p>
         <h4>Keyboard shortcuts</h4>
         <dl class="keys">
@@ -241,6 +261,7 @@
   .about div { display: flex; flex-direction: column; }
   .about strong { font-size: 24px; font-weight: 800; }
   .about small { color: var(--text-3); }
+  .changes { margin: 10px 0 0; padding-left: 18px; font-size: 13px; color: var(--text-2); line-height: 1.6; }
   .keys { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 0; font-size: 13px; }
   .keys dt { margin: 0; }
   .keys dd { margin: 0; color: var(--text-2); }
