@@ -4,6 +4,7 @@
   import { shortcuts } from '../lib/shortcuts.js';
   import Icon from './Icon.svelte';
   import PhoneControls from './PhoneControls.svelte';
+  import Diagnostics from './Diagnostics.svelte';
   import {
     TABS, settingsUi, closeSettings, prefs, setPref, autostart, loadAutostart, setAutostart,
     backend, loadBackendSettings, saveBackendSetting,
@@ -209,6 +210,7 @@
             {#each update.commits as c (c.id)}<li>{c.title}</li>{/each}
           </ul>
         {/if}
+        <Diagnostics />
         <p class="note">Contact: teerose017@gmail.com</p>
         <h4>Keyboard shortcuts</h4>
         <dl class="keys">

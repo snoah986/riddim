@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -116,8 +117,78 @@ def _loop_key(track_or_artist_id: str, quality: str) -> str:
     return f"{base}-v2-max" if quality == "max" else f"{base}-v2"
 
 
+# Per-loop progress for the diagnostics panel: key -> {state, step, error, at}.
+_LOOP_STATUS: dict[str, dict] = {}
+
+
+def _status(cache_key: str, state: str, step: str = "", error: str = "") -> None:
+    _LOOP_STATUS[cache_key] = {"state": state, "step": step, "error": error[-600:], "at": time.time()}
+    while len(_LOOP_STATUS) > 40:
+        _LOOP_STATUS.pop(next(iter(_LOOP_STATUS)))
+    if error:
+        print(f"[MediaEngine] {cache_key}: {step}: {error}", flush=True)
+
+
+def _ytdlp_options(**extra):
+    """The app's own yt-dlp options (JS challenge solvers etc.), lazily."""
+    import sys
+    ytdlp_options = getattr(sys.modules.get("__main__"), "ytdlp_options", None)
+    if ytdlp_options is None:
+        try:
+            from .app import ytdlp_options
+        except ImportError:
+            try:
+                from app import ytdlp_options
+            except ImportError:
+                ytdlp_options = None
+    if ytdlp_options:
+        return ytdlp_options(**extra)
+    return {"quiet": True, "no_warnings": True, "noplaylist": True, **extra}
+
+
+def _ffmpeg_path():
+    found = shutil.which("ffmpeg") or shutil.which("ffmpeg.exe")
+    if found:
+        return found
+    try:  # bundled with some installs
+        import imageio_ffmpeg  # type: ignore
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return None
+
+
+def loop_tools():
+    """What this PC has for cutting loops (shown in diagnostics)."""
+    try:
+        import yt_dlp
+        version = yt_dlp.version.__version__
+    except Exception as exc:
+        version = f"missing ({exc.__class__.__name__})"
+    return {"yt_dlp": version, "ffmpeg": _ffmpeg_path() or "missing"}
+
+
+def _pick_format(info):
+    """The single video format yt-dlp selected (it may be nested)."""
+    if not isinstance(info, dict):
+        return None
+    if info.get("entries"):
+        entries = [e for e in info["entries"] if isinstance(e, dict)]
+        return _pick_format(entries[0]) if entries else None
+    for fmt in info.get("requested_formats") or []:
+        if fmt.get("vcodec") not in (None, "none") and fmt.get("url"):
+            return fmt
+    return info if info.get("url") else None
+
+
 def _generate_loop(track_id: str, cache_key: str, artist_name: str, quality: str = "default") -> None:
-    """Download a short video-only clip for a track in a background worker."""
+    """Cut a short video-only clip for a track in a background worker.
+
+    Runs yt-dlp in-process with the app's own options, so it works without a
+    yt-dlp program on PATH and with the same YouTube challenge solvers as
+    playback. With ffmpeg, the clip starts at CLIP_START; without it, the
+    opening seconds are fetched straight from the video stream by byte range
+    (a fragmented MP4 plays fine cut short) and the player loops them.
+    """
     if not cache_key:
         return
     final_path = LOOP_DIR / f"{cache_key}.mp4"
@@ -125,10 +196,12 @@ def _generate_loop(track_id: str, cache_key: str, artist_name: str, quality: str
         return
 
     temp_prefix = LOOP_DIR / f".{cache_key}.download"
+    _status(cache_key, "working", "starting")
     try:
-        yt_dlp = shutil.which("yt-dlp") or shutil.which("yt-dlp.exe")
-        if not yt_dlp:
-            print("[MediaEngine] yt-dlp not found in PATH", flush=True)
+        try:
+            import yt_dlp
+        except Exception as exc:
+            _status(cache_key, "failed", "yt-dlp import", repr(exc))
             return
         for old in LOOP_DIR.glob(f"{temp_prefix.name}.*"):
             try:
@@ -140,63 +213,95 @@ def _generate_loop(track_id: str, cache_key: str, artist_name: str, quality: str
             target = f"https://www.youtube.com/watch?v={track_id}"
         else:
             target = f"ytsearch1:{artist_name} official music video"
-        def download(start):
-            command = [
-                yt_dlp,
-                "--downloader", "ffmpeg",
-                "--downloader-args", f"ffmpeg_i:-ss {start} -t {CLIP_SECONDS}",
-                "-f", LOOP_FORMATS.get(quality, LOOP_FORMATS["default"]),
-                "-o", f"{temp_prefix}.%(ext)s",
-                "--quiet",
-                "--no-warnings",
-                "--no-playlist",
-                "--merge-output-format", "mp4",
-                "--",
-                target,
-            ]
-            return subprocess.run(command, capture_output=True, text=True, timeout=180)
+        ffmpeg = _ffmpeg_path()
 
-        try:
-            result = download(CLIP_START)
-            if result.returncode != 0 or not _find_downloaded_file(temp_prefix):
-                result = download(0)  # a short video: take its opening instead
-        except FileNotFoundError:
-            print("[MediaEngine] yt-dlp not found in PATH", flush=True)
-            return
-        if result.returncode != 0:
-            print(f"[MediaEngine] loop extraction failed for {cache_key}: {result.stderr.strip()}", flush=True)
-            return
+        if ffmpeg:
+            def download(start):
+                options = _ytdlp_options(
+                    format=LOOP_FORMATS.get(quality, LOOP_FORMATS["default"]),
+                    outtmpl=f"{temp_prefix}.%(ext)s",
+                    ffmpeg_location=ffmpeg,
+                    external_downloader={"default": "ffmpeg"},
+                    external_downloader_args={"ffmpeg_i": ["-ss", str(start), "-t", str(CLIP_SECONDS)]},
+                )
+                with yt_dlp.YoutubeDL(options) as ydl:
+                    ydl.download([target])
 
-        source = _find_downloaded_file(temp_prefix)
-        if not source:
-            print(f"[MediaEngine] yt-dlp produced no loop for {cache_key}", flush=True)
-            return
-
-        ffmpeg = shutil.which("ffmpeg") or shutil.which("ffmpeg.exe")
-        if not ffmpeg:
-            print("[MediaEngine] ffmpeg not found in PATH", flush=True)
-            if source.suffix.lower() == ".mp4":
-                os.replace(str(source), str(final_path))
-            return
-
-        stripped = LOOP_DIR / f".{cache_key}.stripped.mp4"
-        try:
+            _status(cache_key, "working", "downloading clip (ffmpeg)")
+            try:
+                download(CLIP_START)
+            except Exception as exc:
+                _status(cache_key, "working", "retrying from the start", repr(exc))
+            if not _find_downloaded_file(temp_prefix):
+                try:
+                    download(0)  # a short video: take its opening instead
+                except Exception as exc:
+                    _status(cache_key, "failed", "yt-dlp download", repr(exc))
+                    return
+            source = _find_downloaded_file(temp_prefix)
+            if not source:
+                _status(cache_key, "failed", "yt-dlp download", "no file was produced")
+                return
+            stripped = LOOP_DIR / f".{cache_key}.stripped.mp4"
+            _status(cache_key, "working", "packaging (ffmpeg)")
             strip_result = subprocess.run([
                 ffmpeg, "-y", "-i", str(source),
                 "-map", "0:v:0", "-an", "-c:v", "copy",
                 "-movflags", "+faststart", str(stripped),
             ], capture_output=True, text=True, timeout=120)
-        except FileNotFoundError:
-            print("[MediaEngine] ffmpeg not found in PATH", flush=True)
+            if strip_result.returncode != 0 or not stripped.is_file() or stripped.stat().st_size == 0:
+                _status(cache_key, "failed", "ffmpeg packaging", strip_result.stderr.strip())
+                return
+            os.replace(str(stripped), str(final_path))
+            _status(cache_key, "done", "ffmpeg")
             return
-        if strip_result.returncode != 0 or not stripped.is_file() or stripped.stat().st_size == 0:
-            print(f"[MediaEngine] ffmpeg post-process failed for {cache_key}: {strip_result.stderr.strip()}", flush=True)
+
+        # No ffmpeg: take the first seconds of an MP4 video stream by byte range.
+        _status(cache_key, "working", "finding the stream (no ffmpeg)")
+        fmt = "bestvideo[ext=mp4][height<=2160]/bestvideo[ext=mp4]" if quality == "max" else "bestvideo[ext=mp4][height<=1080][vcodec^=avc1]/bestvideo[ext=mp4][height<=1080]"
+        try:
+            with yt_dlp.YoutubeDL(_ytdlp_options(format=fmt)) as ydl:
+                info = ydl.extract_info(target, download=False)
+        except Exception as exc:
+            _status(cache_key, "failed", "yt-dlp extract", repr(exc))
             return
-        os.replace(str(stripped), str(final_path))
+        chosen = _pick_format(info)
+        if not chosen:
+            _status(cache_key, "failed", "yt-dlp extract", "no MP4 video stream")
+            return
+        kbps = float(chosen.get("tbr") or chosen.get("vbr") or 0) or 6000.0
+        want = int(kbps * 1000 / 8 * CLIP_SECONDS * 1.15) + 400_000
+        headers = dict(chosen.get("http_headers") or {})
+        _status(cache_key, "working", f"downloading {want // 1_000_000} MB (no ffmpeg)")
+        import requests
+        partial = LOOP_DIR / f".{cache_key}.download.mp4"
+        written = 0
+        with open(partial, "wb") as out:
+            # Bounded ranges only: YouTube refuses open-ended or very large ones.
+            while written < want:
+                end = min(want, written + 8_000_000) - 1
+                with requests.get(chosen["url"], headers={**headers, "Range": f"bytes={written}-{end}"},
+                                  stream=True, timeout=30) as response:
+                    if response.status_code not in (200, 206):
+                        _status(cache_key, "failed", "stream download", f"HTTP {response.status_code}")
+                        return
+                    before = written
+                    for chunk in response.iter_content(256 * 1024):
+                        out.write(chunk)
+                        written += len(chunk)
+                        if written >= want:
+                            break
+                    if written == before or response.status_code == 200:
+                        break  # end of the stream (or a server that ignored Range)
+        if not partial.is_file() or partial.stat().st_size < 50_000:
+            _status(cache_key, "failed", "stream download", "too little data")
+            return
+        os.replace(str(partial), str(final_path))
+        _status(cache_key, "done", "byte range (no ffmpeg)")
     except subprocess.TimeoutExpired:
-        print(f"[MediaEngine] loop extraction timed out for {cache_key}", flush=True)
-    except OSError as exc:
-        print(f"[MediaEngine] loop unavailable for {cache_key}: {exc}", flush=True)
+        _status(cache_key, "failed", "timeout", "took too long")
+    except Exception as exc:
+        _status(cache_key, "failed", "unexpected", repr(exc))
     finally:
         for old in LOOP_DIR.glob(f".{cache_key}.*"):
             try:
@@ -210,6 +315,8 @@ def _generate_loop(track_id: str, cache_key: str, artist_name: str, quality: str
 
 def _start_loop_job(track_id: str, cache_key: str, artist_name: str, quality: str = "default") -> None:
     if not _LOOP_JOB_SLOTS.acquire(blocking=False):
+        if cache_key not in _LOOP_JOBS:
+            _status(cache_key, "waiting", "two clips are already being cut")
         return
     with _LOOP_JOBS_LOCK:
         if cache_key in _LOOP_JOBS:
@@ -256,7 +363,10 @@ def get_media_backdrop(track_id=None, artist_id=None, title="", artist="", quali
     # Track artwork is the most reliable high-resolution image while the loop
     # is being generated. The provider banner is the next-best fallback.
     backdrop_url = _track_image(track_id) or _upgrade_artist_image(artist_image)
-    return {"loopUrl": loop_url, "backdropUrl": backdrop_url}
+    status = _LOOP_STATUS.get(cache_key) or {}
+    return {"loopUrl": loop_url, "backdropUrl": backdrop_url, "clipSeconds": CLIP_SECONDS,
+            "status": status.get("state") or ("done" if loop_url else "queued"),
+            "step": status.get("step", ""), "error": status.get("error", "")}
 
 
 @media_engine_bp.get("/api/media/prepare")
@@ -277,6 +387,14 @@ def media_backdrop():
     artist = request.args.get("artistName") or request.args.get("artist_name") or ""
     quality = request.args.get("quality") or "default"
     return jsonify(get_media_backdrop(track_id, artist_id, title, artist, quality))
+
+
+@media_engine_bp.get("/api/media/diagnostics")
+def media_diagnostics():
+    """Loop-cutting tools and the latest jobs, for Settings > About > Diagnostics."""
+    jobs = [{"key": key, **value} for key, value in list(_LOOP_STATUS.items())[-15:]]
+    return jsonify({"tools": loop_tools(), "jobs": jobs, "loop_dir": str(LOOP_DIR),
+                    "cached_loops": len(list(LOOP_DIR.glob("*.mp4")))})
 
 
 @media_engine_bp.get("/media/loops/<path:filename>")

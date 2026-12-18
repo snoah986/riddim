@@ -4,7 +4,7 @@
   // album colour is blended over it, and `dim` darkens it behind lyrics and
   // the cover so text stays easy to read. Shows nothing until frames arrive,
   // so the cover background underneath covers the wait.
-  import { backdrop } from '../lib/stores/backdrop.svelte.js';
+  import { backdrop, loopAt } from '../lib/stores/backdrop.svelte.js';
   import { player } from '../lib/stores/player.svelte.js';
 
   /** @type {{ dim?: boolean }} */
@@ -38,6 +38,8 @@
         disablepictureinpicture
         disableremoteplayback
         onloadeddata={() => { if (video) { video.muted = true; video.volume = 0; } ready = true; }}
+        ontimeupdate={() => loopAt(video)}
+        onwaiting={() => loopAt(video)}
         onerror={() => { ready = false; }}
       ></video>
     {/key}

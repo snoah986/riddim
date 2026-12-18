@@ -13,7 +13,8 @@
   import { theme } from '../lib/stores/theme.svelte.js';
   import { player, engine, current } from '../lib/stores/player.svelte.js';
   import { np } from '../lib/stores/nowplaying.svelte.js';
-  import { backdrop, findLoop } from '../lib/stores/backdrop.svelte.js';
+  import { backdrop, findLoop, loopAt } from '../lib/stores/backdrop.svelte.js';
+  import { diag } from '../lib/diag.js';
   import { onMount, untrack } from 'svelte';
 
   let { pulse = true, video: videoOn = true } = $props();
@@ -30,7 +31,7 @@
   // queue doesn't fire a lookup per song.
   $effect(() => {
     const id = wantId;
-    untrack(() => { backdrop.src = ''; backdrop.for = id; ready = false; });
+    untrack(() => { backdrop.src = ''; backdrop.for = id; backdrop.status = ''; backdrop.step = ''; backdrop.error = ''; ready = false; });
     if (!id) return;
     const t = untrack(() => track);
     const ctl = new AbortController();
@@ -51,7 +52,10 @@
   });
 
   function onFrames() { if (video) { video.muted = true; video.volume = 0; } ready = true; }
-  function onVideoError() { backdrop.src = ''; ready = false; }
+  function onVideoError() {
+    diag('backdrop', `the clip couldn't play (${video?.error?.code ?? '?'} ${video?.error?.message || ''})`);
+    backdrop.src = ''; ready = false;
+  }
 
   onMount(() => {
     const buf = new Uint8Array(512);
@@ -98,6 +102,8 @@
           disablepictureinpicture
           disableremoteplayback
           onloadeddata={onFrames}
+          ontimeupdate={() => loopAt(video)}
+          onwaiting={() => loopAt(video)}
           onvolumechange={() => { if (video && (!video.muted || video.volume)) { video.muted = true; video.volume = 0; } }}
           onerror={onVideoError}
         ></video>

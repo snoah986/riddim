@@ -672,7 +672,8 @@ export async function loadLyrics(track) {
   S.lyrics = { for: id, status: 'loading', data: null };
   const seconds = S.local ? Math.round(Number(localAudio().duration) || 0) : Math.round(Number(S.rs.duration) || 0);
   try {
-    const data = await loadPhoneLyrics(track, seconds, request);
+    const moved = (data) => { if (requestId === lyricsRequest) S.lyrics = { for: id, status: 'done', data }; };
+    const data = await loadPhoneLyrics(track, seconds, request, moved);
     if (requestId === lyricsRequest) S.lyrics = { for: id, status: 'done', data };
   } catch {
     if (requestId === lyricsRequest) S.lyrics = { for: id, status: 'done', data: { mode: 'none', lines: [], plain: '' } };
