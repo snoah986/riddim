@@ -21,13 +21,16 @@
   import Profile from './pages/Profile.svelte';
   import Party from './pages/Party.svelte';
   import PartyConfirm from './components/PartyConfirm.svelte';
+  import ShortcutSheet from './components/ShortcutSheet.svelte';
+  import ConnectionBanner from './components/ConnectionBanner.svelte';
+  import { onReconnect } from './lib/stores/connection.svelte.js';
   import { party, togglePartyMode, initParty, onTrackChange } from './lib/stores/party.svelte.js';
   import { settingsUi, openSettings, prefs } from './lib/stores/settings.svelte.js';
-  import { np, toggleNowPlaying, toggleTheatre } from './lib/stores/nowplaying.svelte.js';
+  import { np, toggleNowPlaying, toggleTheatre, openNowPlaying } from './lib/stores/nowplaying.svelte.js';
   import { session, boot } from './lib/stores/session.svelte.js';
   import { initUpdates } from './lib/stores/update.svelte.js';
-  import { loadPlaylists, loadFavoriteArtists } from './lib/stores/library.svelte.js';
-  import { ui, nav, go, goBack, goForward, togglePanel } from './lib/stores/ui.svelte.js';
+  import { loadPlaylists, loadFavoriteArtists, playlistDialog } from './lib/stores/library.svelte.js';
+  import { ui, nav, go, goBack, goForward, togglePanel, menu } from './lib/stores/ui.svelte.js';
   import {
     player, togglePlay, next, previous, seekBy, setVolume, toggleMute,
     toggleShuffle, cycleRepeat, toggleLike, loadLikes,
@@ -45,15 +48,19 @@
     boot();
     initParty();
     initUpdates();
+    // When the engine comes back after a drop, refresh what the sidebar shows.
+    const off = onReconnect(() => { loadPlaylists(); if (session.authenticated) loadLikes(); });
+    // Pause CSS animation while the window is hidden (spec §2: motion pauses when hidden).
+    const vis = () => { if (document.hidden) document.documentElement.dataset.hidden = ''; else delete document.documentElement.dataset.hidden; };
+    document.addEventListener('visibilitychange', vis);
     // Tray menu (Tauri): Play / pause, Next, Previous.
-    if (!('__TAURI_INTERNALS__' in window)) return;
     let unlisten;
-    import('@tauri-apps/api/event').then(({ listen }) => listen('tray-command', (e) => {
+    if ('__TAURI_INTERNALS__' in window) import('@tauri-apps/api/event').then(({ listen }) => listen('tray-command', (e) => {
       if (e.payload === 'playpause') togglePlay();
       else if (e.payload === 'next') next();
       else if (e.payload === 'previous') previous();
     })).then((fn) => (unlisten = fn));
-    return () => unlisten?.();
+    return () => { unlisten?.(); off(); document.removeEventListener('visibilitychange', vis); };
   });
 
   // Party mode: tell the room as soon as the song changes.
@@ -96,8 +103,18 @@
     return t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
   }
 
+  // Space and Enter belong to a focused button, link, tab or switch.
+  function activates(e) {
+    const t = e.target;
+    return (e.key === ' ' || e.key === 'Enter') && t instanceof HTMLElement
+      && !!t.closest('button, a[href], summary, [role="button"], [role="switch"], [role="tab"], [role="menuitem"], [role="option"]');
+  }
+  // Something modal is on top: Esc belongs to it.
+  const overlayOpen = () => np.open || settingsUi.open || menu.open || party.confirmOff || ui.shortcutsOpen || playlistDialog.open;
+
   function onKey(e) {
     if (session.phase !== 'app') return;
+    if (e.defaultPrevented) return;
     const k = e.key;
     const ctrl = e.ctrlKey || e.metaKey;
     if (ctrl && e.shiftKey && k.toLowerCase() === 'p') { e.preventDefault(); togglePartyMode(); return; }
@@ -106,7 +123,15 @@
     if (ctrl && k.toLowerCase() === 'b') { e.preventDefault(); ui.sidebarCollapsed = !ui.sidebarCollapsed; userCollapsed = ui.sidebarCollapsed; return; }
     if (e.altKey && k === 'ArrowLeft') { e.preventDefault(); goBack(); return; }
     if (e.altKey && k === 'ArrowRight') { e.preventDefault(); goForward(); return; }
-    if (typing(e)) return;
+    if (typing(e) || activates(e)) return;
+    if (k === 'Escape') {
+      if (overlayOpen()) return;
+      if (ui.panelOpen && !panelPinned) { e.preventDefault(); togglePanel(); }
+      else if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) document.activeElement.blur();
+      return;
+    }
+    if (k === '?' && !ctrl && !e.altKey) { e.preventDefault(); ui.shortcutsOpen = !ui.shortcutsOpen; return; }
+    if (ui.shortcutsOpen) return;
     if (ctrl && k === 'ArrowRight') { e.preventDefault(); next(); return; }
     if (ctrl && k === 'ArrowLeft') { e.preventDefault(); previous(); return; }
     if (ctrl || e.altKey) return;
@@ -124,6 +149,8 @@
       case 'y': case 'Y': togglePanel('lyrics'); break;
       case 'f': case 'F': toggleNowPlaying(); break;
       case 't': case 'T': toggleTheatre(); break;
+      // In Now Playing, V cycles the layout (NowPlaying.svelte); from anywhere else it opens it.
+      case 'v': case 'V': if (!np.open) openNowPlaying(); break;
       case '/': e.preventDefault(); document.querySelector('[data-search-input]')?.focus(); break;
     }
   }
@@ -143,7 +170,8 @@
   <div class="boot">
     <img src="/riddim-mark.svg" alt="" width="56" height="56" />
     <p>Starting Riddim’s engine…</p>
-    <small>If this doesn’t go away, the backend isn’t running on port 5178.</small>
+    <small>This normally takes a few seconds. If it doesn’t go away, quit Riddim from the tray and open it again.</small>
+    <button class="btn-pill btn-glass" onclick={boot}>Try again</button>
   </div>
 {:else}
   <div class="shell" class:panel-open={ui.panelOpen} class:pinned={panelPinned}>
@@ -172,6 +200,8 @@
   {#if session.phase === 'welcome'}<Welcome />{/if}
   {#if settingsUi.open}<SettingsSheet />{/if}
   {#if party.confirmOff}<PartyConfirm />{/if}
+  {#if ui.shortcutsOpen}<ShortcutSheet />{/if}
+  {#if session.phase === 'app'}<ConnectionBanner />{/if}
 {/if}
 
 <ContextMenu />
@@ -181,7 +211,8 @@
 <style>
   .boot { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: var(--s3); color: var(--text-2); z-index: 1; }
   .boot img { animation: breathe 1.8s ease-in-out infinite; }
-  .boot small { color: var(--text-3); }
+  .boot small { color: var(--text-3); max-width: 44ch; text-align: center; }
+  .boot button { margin-top: var(--s2); }
   @keyframes breathe { 50% { transform: scale(1.06); opacity: 0.8; } }
 
   .shell {
@@ -206,11 +237,18 @@
   /* Under 2400px the panel overlays content instead of squeezing it. */
   .shell:not(.pinned) .panel-area {
     position: absolute; right: var(--s3); top: var(--titlebar-h); bottom: 0; z-index: 15;
-    filter: drop-shadow(0 20px 50px rgb(0 0 0 / 0.55));
+  }
+  /* A filter here would cut the panel's backdrop blur off from the page behind
+     it, so the floating panel gets its shadow and a denser glass directly. */
+  .shell:not(.pinned) .panel-area > :global(.panel) {
+    box-shadow: 0 20px 50px rgb(0 0 0 / 0.55);
+    background-color: rgb(14 14 16 / 0.72);
   }
   .player-area {
     position: absolute; left: var(--s3); right: var(--s3); bottom: var(--player-gap); z-index: 30;
   }
-  .route { animation: page var(--t-page) var(--ease-out); }
+  /* On a 6K screen the page stops growing at a comfortable width and centres;
+     the grids inside still go up to 9 cards a row. */
+  .route { animation: page var(--t-page) var(--ease-out); max-width: 3200px; margin-inline: auto; }
   @keyframes page { from { opacity: 0; transform: translateY(6px); } }
 </style>

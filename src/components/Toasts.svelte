@@ -18,7 +18,7 @@
 <style>
   .toasts {
     position: fixed; left: 50%; transform: translateX(-50%);
-    bottom: calc(var(--player-h) + var(--player-gap) * 2 + 8px);
+    bottom: calc(var(--player-h) + var(--player-gap) * 2 + 8px + var(--banner-h, 0px));
     display: grid; gap: var(--s2); justify-items: center; z-index: 90; pointer-events: none;
   }
   .toast {

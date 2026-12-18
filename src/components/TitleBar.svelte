@@ -46,7 +46,7 @@
         <button aria-label={maximised ? 'Restore' : 'Maximise'} onclick={() => win.toggleMaximize()}>
           <Icon name={maximised ? 'restore' : 'maximize'} size={15} />
         </button>
-        <button class="close" aria-label="Close to tray" onclick={() => win.close()}><Icon name="close" size={16} /></button>
+        <button class="close" aria-label="Close" onclick={() => win.close()}><Icon name="close" size={16} /></button>
       </div>
     {/if}
   </div>

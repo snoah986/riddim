@@ -100,3 +100,32 @@ a { color: inherit; text-decoration: none; }
 .icon-btn:active { transform: scale(0.92); }
 .icon-btn.on { color: var(--accent); }
 .icon-btn:disabled { opacity: 0.35; pointer-events: none; }
+
+/* ---- Card columns ---------------------------------------------------------
+   Shelves and card grids size from their own width, not the window's, so the
+   sidebar and the side panel never leave a half-card. Spec §18: up to 9 cards
+   a row on a 6K screen. `--cols` is for square cards, `--cols-wide` for 16:9. */
+.cols { container-type: inline-size; --cols: 2; --cols-wide: 1; }
+@container (min-width: 520px)  { .cols > * { --cols: 3; --cols-wide: 2; } }
+@container (min-width: 800px)  { .cols > * { --cols: 4; --cols-wide: 2; } }
+@container (min-width: 1080px) { .cols > * { --cols: 5; --cols-wide: 3; } }
+@container (min-width: 1380px) { .cols > * { --cols: 6; --cols-wide: 3; } }
+@container (min-width: 1700px) { .cols > * { --cols: 7; --cols-wide: 4; } }
+@container (min-width: 2050px) { .cols > * { --cols: 8; --cols-wide: 4; } }
+@container (min-width: 2400px) { .cols > * { --cols: 9; --cols-wide: 5; } }
+.card-grid { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: var(--s5) var(--s4); }
+
+/* ---- Compact density --------------------------------------------------------
+   Tighter rows and smaller shelf titles; spacing itself shrinks via --space. */
+:root[data-density='compact'] { --r-card: 16px; --r-row: 11px; }
+
+/* ---- Keyboard focus ---------------------------------------------------------
+   Rows and cards draw an inset ring so it is never clipped by a scroller. */
+[role='row']:focus-visible, [role='option']:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: -2px;
+}
+
+/* Hidden window: stop every CSS animation (shimmer, eq bars, living ambient). */
+:root[data-hidden] *, :root[data-hidden] *::before, :root[data-hidden] *::after { animation-play-state: paused !important; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

@@ -71,7 +71,12 @@
     <Theatre {track} />
   {:else if track}
     {#key track.videoId}
-      <img class="bg" class:sharp={np.layout === 'cinematic'} src={art(track.thumbnail, 1200)} alt="" />
+      {#if np.layout === 'cinematic'}
+        <img class="bg sharp" src={art(track.thumbnail, 1200)} alt="" />
+      {:else}
+        <!-- Blurred on a 1/8-size layer, then scaled up: no 60px blur over a 6K window. -->
+        <div class="bg soft"><img src={art(track.thumbnail, 120)} alt="" /></div>
+      {/if}
     {/key}
     <!-- The song's music video over the cover, once it's playing in step. -->
     <BackdropVideo soft={np.layout !== 'cinematic'} />
@@ -172,13 +177,14 @@
   @keyframes open { from { opacity: 0; transform: scale(0.97) translateY(14px); } }
   .np.idle { cursor: none; }
 
-  .bg {
-    position: absolute; inset: -8%; width: 116%; height: 116%; object-fit: cover;
-    filter: blur(60px) saturate(1.4) brightness(0.55);
-    transform: scale(calc(1.04 + var(--pulse, 0) * 0.02));
-    animation: fade 900ms var(--ease-out);
+  .bg { position: absolute; animation: fade 900ms var(--ease-out); }
+  .bg.soft { inset: -8%; overflow: hidden; transform: scale(calc(1.04 + var(--pulse, 0) * 0.02)); }
+  .bg.soft img {
+    width: 12.5%; height: 12.5%; object-fit: cover;
+    transform: scale(8); transform-origin: 0 0;
+    filter: blur(7.5px) saturate(1.4) brightness(0.55);
   }
-  .bg.sharp { inset: 0; width: 100%; height: 100%; filter: saturate(1.1) brightness(0.8); transform: none; }
+  .bg.sharp { inset: 0; width: 100%; height: 100%; object-fit: cover; filter: saturate(1.1) brightness(0.8); }
   @keyframes fade { from { opacity: 0; } }
   .shade {
     position: absolute; inset: 0; pointer-events: none;

@@ -58,7 +58,7 @@
   const fmt = new Intl.NumberFormat('en-GB');
 </script>
 
-<div class="page">
+<div class="page cols">
   <header class="hero">
     <div class="avatar">
       {#if session.account?.photo}<img src={session.account.photo} alt="" referrerpolicy="no-referrer" />{:else}<span>{initials || '♪'}</span>{/if}
@@ -217,12 +217,13 @@
   .cell { aspect-ratio: 1; border-radius: 4px; background: rgb(var(--accent-rgb) / var(--a)); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.04); }
   .note { margin: 10px 0 0; font-size: 12px; color: var(--text-3); }
 
-  .covers { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--s3); }
+  .covers { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: var(--s3); }
   .cover { display: flex; flex-direction: column; gap: 6px; text-align: left; min-width: 0; }
   .cover img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 16px; transition: transform 300ms var(--ease-spring); }
   .cover:hover img { transform: scale(1.03); }
   .cover span { font-size: 13.5px; font-weight: 650; }
   .cover small { font-size: 12px; color: var(--text-3); }
   .empty { display: grid; justify-items: center; gap: 12px; padding: 60px 0; color: var(--text-3); }
-  @media (max-width: 1100px) { .two { grid-template-columns: 1fr; } }
+  @container (max-width: 1000px) { .two { grid-template-columns: 1fr; } }
+  @container (max-width: 640px) { .tiles { grid-template-columns: 1fr; } }
 </style>

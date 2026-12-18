@@ -73,7 +73,8 @@
 >
   <div class="art">
     {#if image}
-      <img src={art(image, 360)} alt="" loading="lazy" draggable="false" />
+      <img src={art(image, 360)} srcset="{art(image, 360)} 360w, {art(image, 720)} 720w" sizes="(min-width: 2400px) 340px, 230px"
+           alt="" loading="lazy" decoding="async" draggable="false" />
     {:else}
       <span class="ph"><Icon name={round ? 'user' : 'music'} size={26} /></span>
     {/if}
@@ -110,6 +111,7 @@
     box-shadow: 0 18px 40px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(var(--card-rgb) / 0.3), 0 10px 46px rgb(var(--card-rgb) / 0.34);
   }
   .card:focus-visible { outline: none; }
+  .card:focus-visible .art { outline: 2px solid var(--accent); outline-offset: 3px; }
   .card:focus-visible .t { color: var(--accent); }
   .playbtn {
     position: absolute; right: var(--s3); bottom: var(--s4);

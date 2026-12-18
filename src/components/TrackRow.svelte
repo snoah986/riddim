@@ -12,6 +12,22 @@
   const liked = $derived(player.liked.has(track.videoId));
   const items = () => menuItems ?? trackMenu(track);
 
+  // ↑/↓ walk the list, Home/End jump to its ends; the page's volume keys stay out of it.
+  function onKey(e) {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter') { e.preventDefault(); onplay?.(); return; }
+    if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.preventDefault(); openMenu(e, items()); return; }
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key) || e.ctrlKey || e.altKey || e.metaKey) return;
+    const scope = e.currentTarget.closest('.scroll, [data-page-scroll], [role="dialog"]') || document;
+    const rows = [...scope.querySelectorAll('[role="row"]')];
+    const i = rows.indexOf(e.currentTarget);
+    const to = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : i + (e.key === 'ArrowDown' ? 1 : -1);
+    if (to < 0 || to >= rows.length) return;
+    e.preventDefault();
+    rows[to].focus();
+    rows[to].scrollIntoView({ block: 'nearest' });
+  }
+
   function play(e) {
     e?.stopPropagation();
     if (isCurrent) togglePlay(); else onplay?.();
@@ -24,11 +40,9 @@
   class:current={isCurrent}
   role="row"
   tabindex="0"
+  aria-label="{track.title}, {track.artist}{isCurrent ? ', playing' : ''}"
   ondblclick={() => onplay?.()}
-  onkeydown={(e) => {
-    if (e.key === 'Enter') onplay?.();
-    if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) openMenu(e, items());
-  }}
+  onkeydown={onKey}
   oncontextmenu={(e) => openMenu(e, items())}
 >
   <div class="lead">
@@ -40,7 +54,7 @@
       <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
     {/if}
   </div>
-  {#if track.thumbnail}<img class="thumb" src={art(track.thumbnail, 96)} alt="" loading="lazy" />{/if}
+  {#if track.thumbnail}<img class="thumb" src={art(track.thumbnail, 96)} alt="" loading="lazy" decoding="async" />{/if}
   <div class="meta">
     <span class="title ellipsis">{track.title}</span>
     <span class="artist ellipsis">{track.artist}</span>
@@ -54,6 +68,8 @@
 
 <style>
   .row {
+    /* Long playlists: off-screen rows skip layout and paint until scrolled to. */
+    content-visibility: auto; contain-intrinsic-size: auto 56px;
     display: flex; align-items: center; gap: var(--s3);
     padding: 6px var(--s3); border-radius: var(--r-row);
     transition: background var(--t-fast);
@@ -64,7 +80,8 @@
   .album { flex: 1 1 0; min-width: 0; }
   .liked, .dur, .more { flex: none; }
   .dur { width: 44px; }
-  .row:hover, .row:focus-visible { background: rgb(255 255 255 / 0.07); outline: none; }
+  .row:hover, .row:focus-visible { background: rgb(255 255 255 / 0.07); }
+  .row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .row.current { background: rgb(var(--accent-rgb) / 0.1); }
   .row.current .title { color: var(--accent); }
 
@@ -91,5 +108,9 @@
   .liked { color: var(--accent); display: grid; }
   .dur { color: var(--text-3); font-size: 13px; text-align: right; }
   .more { opacity: 0; width: 32px; height: 32px; }
+  /* Spec §18: under 1280px the song table drops the Album column. */
+  @media (max-width: 1280px) { .album { display: none; } }
+  :global([data-density='compact']) .row { padding-block: 3px; }
+  :global([data-density='compact']) .thumb { width: 38px; height: 38px; border-radius: 8px; }
   .row:hover .more, .row:focus-within .more { opacity: 1; }
 </style>

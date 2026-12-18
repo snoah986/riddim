@@ -81,10 +81,36 @@ Two tests fail for reasons that predate the rebuild: `test_search_requires_a_que
 
 ## Build the installer
 
+One command, from the repo root in PowerShell (needs Node, Python and Rust):
+
 ```powershell
-./scripts/build-backend.ps1
-npx tauri build --config src-tauri/tauri.release.conf.json
+./scripts/build-installer.ps1
 ```
+
+It builds the phone page, the backend (PyInstaller) and the desktop app, and
+leaves `Riddim_<version>_x64-setup.exe` in `src-tauri/target/release/bundle/nsis/`.
+The installer is per-user, so it needs no admin rights.
+
+No Rust on this PC? GitHub builds the same installer: open the repo's
+**Actions** tab, pick **Windows installer**, press **Run workflow**, and
+download `Riddim-windows-installer` from the finished run.
 
 The backend build uses `--collect-data ytmusicapi`, which fixes the sign-in
 error `No translation file found for domain: 'base'`.
+
+## Keyboard
+
+Press `?` anywhere in the app for the full list. The main ones: `Space`
+play/pause, `←/→` seek, `Ctrl+←/→` previous/next, `↑/↓` volume, `Q` queue,
+`Y` lyrics, `F` Now Playing, `T` theatre, `V` layout, `Ctrl+K` search,
+`Ctrl+B` sidebar, `Ctrl+Shift+P` Party mode. In a song list, `↑/↓` move
+between songs and `Enter` plays.
+
+## Screen sizes
+
+Cards per row follow the width the page actually has (2 in a narrow window,
+up to 9 on a 6K screen), and on very wide screens the page stops at 3200px
+and centres. Under 1280px the sidebar becomes an icon rail, the volume slider
+moves behind its button and song tables drop the Album column; under 900px
+the player shrinks and the side panel's tabs become a dropdown. Compact
+density lives in **Settings → Appearance**.

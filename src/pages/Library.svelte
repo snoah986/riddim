@@ -285,7 +285,7 @@
 
 <svelte:window onclick={() => (sortOpen = false)} />
 
-<div class="page">
+<div class="page cols">
   <header class="top">
     <h1 class="display">Library</h1>
     <div class="tools">
@@ -417,7 +417,7 @@
   .chip:hover { background: rgb(255 255 255 / 0.13); color: var(--text-1); }
   .chip.sel { background: var(--text-1); color: #050506; border-color: transparent; }
 
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(clamp(150px, 11.5vw, 200px), 1fr)); gap: var(--s5) var(--s4); }
+  .grid { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: var(--s5) var(--s4); }
   .skcard { aspect-ratio: 1; border-radius: var(--r-card); }
   .liked-card {
     display: grid; gap: var(--s2); text-align: left; min-width: 0; border-radius: var(--r-card);

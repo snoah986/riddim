@@ -169,6 +169,7 @@
   .c-sp { width: 44px; }
   .c-title { flex: 2 1 0; }
   .c-album { flex: 1 1 0; }
+  @media (max-width: 1280px) { .c-album { display: none; } }
   .c-dur { width: 44px; display: grid; justify-items: end; }
   .c-more { width: 32px; }
   .list { display: grid; gap: 2px; }
