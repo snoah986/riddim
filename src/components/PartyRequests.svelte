@@ -4,6 +4,7 @@
   import Icon from './Icon.svelte';
   import { party, approve, reject, approveAll } from '../lib/stores/party.svelte.js';
   import { art } from '../lib/format.js';
+  import { songMenu } from '../lib/songMenu.js';
 
   /** @type {{ compact?: boolean }} */
   let { compact = false } = $props();
@@ -22,7 +23,7 @@
 {#if pending.length}
   <ul class="reqs" class:compact>
     {#each pending as e (e.videoId + e.requested_by)}
-      <li>
+      <li use:songMenu={e}>
         <span class="art">{#if e.thumbnail}<img src={art(e.thumbnail, 96)} alt="" loading="lazy" />{/if}</span>
         <div class="meta">
           <strong class="ellipsis">{e.title}</strong>

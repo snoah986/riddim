@@ -10,6 +10,7 @@
   import { session } from '../lib/stores/session.svelte.js';
   import { playQueue } from '../lib/stores/player.svelte.js';
   import { trackMenu } from '../lib/menus.js';
+  import { songMenu } from '../lib/songMenu.js';
 
   const RANGES = [['7', '7 days'], ['30', '30 days'], ['180', '6 months'], ['all', 'All time']];
   let range = $state('30');
@@ -156,7 +157,7 @@
           {#each month.heavyRotation.slice(0, 8) as t, i (t.videoId || i)}
             {@const tr = toTrack(t)}
             {#if tr}
-              <button class="cover" onclick={() => playQueue(month.heavyRotation.map(toTrack).filter(Boolean), i)} title="{tr.title} · {tr.artist}">
+              <button class="cover" use:songMenu={tr} onclick={() => playQueue(month.heavyRotation.map(toTrack).filter(Boolean), i)} title="{tr.title} · {tr.artist}">
                 <img src={art(tr.thumbnail, 300)} alt="" loading="lazy" />
                 <span class="ellipsis">{tr.title}</span>
                 <small class="ellipsis">{t.plays} plays</small>

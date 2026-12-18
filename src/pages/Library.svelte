@@ -350,6 +350,7 @@
           playing={item.kind === 'download' && current()?.videoId === item.track.videoId && player.playing}
           onopen={() => openItem(item)}
           onplay={item.kind === 'download' ? () => playQueue([item.track], 0) : () => playItem(item)}
+          track={item.kind === 'download' ? item.track : null}
           menu={() => cardMenu(item)} />
       {/each}
     </div>
