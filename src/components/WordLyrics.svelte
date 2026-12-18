@@ -1,6 +1,6 @@
 <script>
-  // Synced lyrics. Letter-by-letter fill in a brightened album tint, with the
-  // letter being sung lifted and lit; line timing fallback, unsynced text
+  // Synced lyrics. A soft-edged sweep that glides letter by letter through each
+  // word (Apple Music style), with the letter being sung lit; line timing fallback, unsynced text
   // fallback. Click a word (or a line) to seek.
   //
   // Performance: the active line index is reactive, but per-letter fill and the
@@ -62,27 +62,31 @@
     if ((g?.after ?? null) !== (gap?.after ?? null)) gap = g;
     if (g && scroller) scroller.style.setProperty('--gap-p', String(progress(g.start, g.end - 0.25, t)));
 
-    // Letter / line fill for the active line.
+    // Sweep for the active line. The fill edge moves through each word at the
+    // position of the letter being sung: the letter's own time maps onto its
+    // measured width, so the edge glides across wide and narrow letters alike.
     let lit = null;
     if (i >= 0) {
       const el = lineEls[i];
       const line = lines[i];
       if (el && line.words) {
         const spans = el.querySelectorAll('.w');
+        const m = measure(el, spans);
         for (let j = 0; j < spans.length && j < line.words.length; j++) {
           const w = line.words[j];
           const span = spans[j];
-          setP(span, progress(w.start, w.end, t));
           const letters = w.letters;
-          if (!letters) continue;
-          const cs = span.children;
-          if (t >= w.start && t < w.end) {
-            const k = letterAt(letters, t);
-            if (k >= 0 && cs[k]) lit = cs[k];
+          if (!letters || !m[j] || t <= w.start || t >= w.end) {
+            setP(span, t >= w.end ? 1 : t <= w.start ? 0 : progress(w.start, w.end, t));
+            continue;
           }
-          for (let k = 0; k < cs.length && k < letters.length; k++) {
-            setP(cs[k], progress(letters[k].start, letters[k].end, t));
-          }
+          let k = letterAt(letters, t);
+          const singing = k >= 0;
+          if (!singing) { k = 0; while (k + 1 < letters.length && letters[k + 1].start <= t) k++; }
+          const box = m[j];
+          const x = (box.offs[k] ?? 0) + progress(letters[k].start, letters[k].end, t) * (box.widths[k] ?? 0);
+          setP(span, box.width > 0 ? x / box.width : progress(w.start, w.end, t));
+          if (singing) lit = span.children[k] || null;
         }
       } else if (el) {
         // Line timing only: light the whole line; there's no word timing to sweep.
@@ -92,18 +96,36 @@
     light(lit);
   }
 
+  // Letter positions inside each word, measured once when a line becomes the
+  // active one (and again after a resize), never per frame.
+  let measured = null; // { el, words: [{ width, offs, widths }] }
+  function measure(el, spans) {
+    if (measured?.el === el) return measured.words;
+    const words = [];
+    for (const span of spans) {
+      const width = span.offsetWidth;
+      const offs = [], widths = [];
+      for (const c of span.children) { offs.push(c.offsetLeft - span.offsetLeft); widths.push(c.offsetWidth); }
+      words.push({ width, offs, widths });
+    }
+    measured = { el, words };
+    return words;
+  }
+
   onMount(() => {
     let raf = 0;
     const loop = () => { if (timed && lines.length) paint(now()); raf = requestAnimationFrame(loop); };
     raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
+    const onResize = () => { measured = null; };
+    window.addEventListener('resize', onResize);
+    return () => { cancelAnimationFrame(raf); window.removeEventListener('resize', onResize); };
   });
 
   // New lyrics: reset and jump to the right place without animation.
   $effect(() => {
     lines;
     untrack(() => {
-      active = -1; gap = null; userScrolledAt = 0; hot = null;
+      active = -1; gap = null; userScrolledAt = 0; hot = null; measured = null;
       tick().then(() => { if (timed) { paint(now()); centre(active, false); } });
     });
   });
@@ -160,8 +182,8 @@
 
 <style>
   .lyrics {
-    --fill: color-mix(in oklab, var(--accent) 55%, white);
-    --dim: rgb(255 255 255 / 0.32);
+    --fill: color-mix(in oklab, var(--accent) 12%, white);
+    --dim: rgb(255 255 255 / 0.3);
     --past: rgb(255 255 255 / 0.5);
     height: 100%;
     overflow-y: auto;
@@ -191,40 +213,34 @@
   .line.future { opacity: 0.8; }
   .line.now { transform: scale(1.03); }
 
-  /* Fill: gradient clipped to text; --p drives the sweep. With letter timing
-     each letter sweeps on its own, and the letter being sung (.hot) lifts and
-     glows; words without letters (line timing) sweep as one. */
+  /* Sweep: a gradient clipped to the word's text, with a soft edge that --p
+     (0..1 across the word's width) slides along, Apple Music style. Sung words
+     rise a touch and glow; the letter under the edge (.hot) glows brightest.
+     Without word timing, the whole line lights as one. */
   .line .w {
     --p: 0;
+    --edge: 0.45em;
     cursor: pointer;
     border-radius: 6px;
-  }
-  .line .w:has(.c) { white-space: nowrap; }
-  .line .w:not(:has(.c)), .line .c {
     background-image: linear-gradient(90deg,
-      var(--fill) calc(var(--p) * 100% - 6%),
-      var(--dim) calc(var(--p) * 100% + 6%));
+      var(--fill) calc(var(--p) * (100% + var(--edge)) - var(--edge)),
+      var(--dim) calc(var(--p) * (100% + var(--edge))));
     background-size: 100% 100%;
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
   }
-  .line .c {
-    --p: 0;
-    display: inline-block;
-    transform-origin: 50% 80%;
-    transition: transform 160ms var(--ease-out), text-shadow 200ms;
+  .line.words .w { display: inline-block; }
+  .line.now.words .w {
+    transform: translateY(calc(var(--p) * -0.05em));
+    transition: transform 220ms var(--ease-out);
+    text-shadow: 0 0 calc(var(--p) * 16px) rgb(255 255 255 / calc(var(--p) * 0.22));
   }
-  .line.past .w, .line.past .c { background-image: none; color: var(--past); }
-  .line.future .w, .line.future .c { background-image: none; color: var(--dim); }
-  .line.now .w:not(:has(.c)) { text-shadow: 0 0 calc(var(--p) * 18px) rgb(var(--accent-rgb) / calc(var(--p) * 0.35)); }
-  .line.now .c { text-shadow: 0 0 calc(var(--p) * 14px) rgb(var(--accent-rgb) / calc(var(--p) * 0.3)); }
+  .line.past .w { background-image: none; color: var(--past); }
+  .line.future .w { background-image: none; color: var(--dim); }
   .line.now:not(.words) .w { text-shadow: none; }
   .line.now .c:global(.hot) {
-    background-image: none;
-    color: #fff;
-    transform: translateY(-0.07em) scale(1.16);
-    text-shadow: 0 0 0.35em rgb(var(--accent-rgb) / 0.95), 0 0 0.9em rgb(var(--accent-rgb) / 0.55);
+    text-shadow: 0 0 0.3em rgb(255 255 255 / 0.85), 0 0 0.8em rgb(var(--accent-rgb) / 0.7);
   }
   .line .w:hover { text-decoration: underline; text-decoration-color: rgb(255 255 255 / 0.25); text-underline-offset: 0.18em; }
 
@@ -264,8 +280,8 @@
   .stage .plain p { font-size: clamp(20px, 1.6vw, 30px); }
 
   @media (prefers-reduced-motion: reduce) {
-    .line, .line .c { transition: none; }
-    .line.now .c:global(.hot) { transform: none; }
+    .line, .line .w { transition: none; }
+    .line.now.words .w { transform: none; }
     .dots i { animation: none; opacity: 0.6; }
   }
 </style>
