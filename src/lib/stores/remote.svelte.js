@@ -8,13 +8,13 @@
 //
 // Commands (backend REMOTE_ACTIONS): toggle_play, set_playing, previous, next,
 // seek, set_volume, toggle_shuffle, toggle_repeat, play_track, queue_track,
-// queue_remove, queue_move, queue_clear.
+// queue_remove, queue_move, queue_clear, play_next.
 
 import { get, post } from '../api.js';
 import { toTrack } from '../format.js';
 import {
   player, current, engine, togglePlay, next, previous, seek, setVolume,
-  toggleShuffle, cycleRepeat, addToQueue, removeAt, moveItem, clearUpNext, jumpTo, playTrack,
+  toggleShuffle, cycleRepeat, addToQueue, playNext, removeAt, moveItem, clearUpNext, jumpTo, playTrack,
 } from './player.svelte.js';
 
 const QUEUE_LIMIT = 100;           // the backend keeps at most 100 queue rows
@@ -100,6 +100,7 @@ function run(command) {
       break;
     }
     case 'queue_track': { const track = toTrack(payload); if (track) addToQueue(track); break; }
+    case 'play_next': { const track = toTrack(payload); if (track) playNext(track); break; }
     case 'queue_remove': {
       const at = queueIndexOf(payload);
       if (at >= 0 && at !== player.index) removeAt(at);
