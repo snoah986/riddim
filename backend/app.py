@@ -1138,8 +1138,11 @@ def artwork(value, size=1000):
     if not items:
         return {"thumbnail": None, "canvas": None}
     def large(url):
-        separator = "&" if "?" in url else "?"
-        return f"{url}{separator}w={size}&h={size}&resize=fit"
+        # Google's image hosts size artwork through the path (=w..-h..), not a
+        # query string. Made-up ?w=&h=&resize= params broke the images.
+        if re.search(r"googleusercontent\.com|ggpht\.com", url) and re.search(r"=w\d+-h\d+", url):
+            return re.sub(r"=w\d+-h\d+[^&?#]*", f"=w{size}-h{size}-l90-rj", url)
+        return url
     animated = next((item.get("url") for item in items if item.get("url", "").lower().split("?")[0].endswith((".gif", ".webm", ".mp4"))), None)
     return {"thumbnail": large(items[-1]["url"]), "canvas": animated}
 
