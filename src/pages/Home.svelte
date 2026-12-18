@@ -1,4 +1,5 @@
 <script>
+  import { onMount, onDestroy } from 'svelte';
   import Icon from '../components/Icon.svelte';
   import Shelf from '../components/Shelf.svelte';
   import MediaCard from '../components/MediaCard.svelte';
@@ -65,7 +66,140 @@
     loadArtists();
     loadReleases();
     loadPlaylists();
+    startFeed();
   }
+
+  // ---- endless recommendations ------------------------------------------------
+  // Every scroll near the bottom adds a new mix and its songs. Seeds come from
+  // the songs already shown, then from each mix, so the list keeps growing.
+  let feed = $state([]);        // { kind: 'mix', ... } | { kind: 'song', track }
+  let feedLoading = $state(false);
+  let feedStalled = $state(false);
+  let pageEl = null;
+  let fillTimer = null;
+  let destroyed = false;
+  const feedSeen = new Set();
+  const feedMixCache = new Map();
+  let feedSeeds = [];
+  let feedQueued = new Set();
+  let feedUsed = new Set();
+  let feedShelfPage = 0;
+
+  onDestroy(() => { destroyed = true; clearTimeout(fillTimer); });
+
+  function resetFeed() {
+    feed = []; feedLoading = false; feedStalled = false;
+    feedSeen.clear(); feedMixCache.clear(); feedSeeds = []; feedQueued = new Set(); feedUsed = new Set();
+    feedShelfPage = 0;
+  }
+  function addFeedSeeds(list) {
+    for (const t of uniqueTracks(list)) {
+      if (feedQueued.has(t.videoId) || feedUsed.has(t.videoId)) continue;
+      feedQueued.add(t.videoId);
+      feedSeeds.push(t);
+    }
+  }
+  function nextFeedSeed() {
+    while (feedSeeds.length) {
+      const seed = feedSeeds.shift();
+      if (feedUsed.has(seed.videoId)) continue;
+      feedUsed.add(seed.videoId);
+      return seed;
+    }
+    return null;
+  }
+  async function fetchFeedMix(seed) {
+    if (!seed) return null;
+    if (feedMixCache.has(seed.videoId)) return { seed, tracks: feedMixCache.get(seed.videoId) };
+    try {
+      const res = await api.mix(seed.videoId);
+      const tracks = uniqueTracks(res?.tracks);
+      if (tracks.length) { feedMixCache.set(seed.videoId, tracks); return { seed, tracks }; }
+    } catch { /* try the next seed, or the fallback sources */ }
+    return null;
+  }
+  function nearBottom() {
+    if (!pageEl) return false;
+    return pageEl.scrollTop + pageEl.clientHeight >= pageEl.scrollHeight - 900;
+  }
+  function onPageScroll() { if (nearBottom()) loadMoreFeed(); }
+  async function loadMoreFeed() {
+    if (feedLoading || feedStalled || destroyed || !session.authenticated) return;
+    feedLoading = true;
+    try {
+      let mix = null;
+      for (let tries = 0; tries < 2 && !mix; tries += 1) mix = await fetchFeedMix(nextFeedSeed());
+      if (destroyed) return;
+      let added = 0;
+      if (mix) {
+        const fresh = mix.tracks.filter((t) => !feedSeen.has(t.videoId));
+        feed = [...feed, {
+          kind: 'mix',
+          id: 'mix-' + mix.seed.videoId + '-' + feed.length,
+          title: 'Mix · ' + (mix.seed.title || 'Radio'),
+          subtitle: 'Songs like ' + (mix.seed.artist || 'your picks'),
+          image: mix.tracks[0]?.thumbnail || mix.seed.thumbnail || '',
+          tracks: mix.tracks,
+        }];
+        added += 1;
+        for (const t of fresh) { feedSeen.add(t.videoId); feed = [...feed, { kind: 'song', track: t }]; added += 1; }
+        addFeedSeeds(mix.tracks);
+      } else {
+        let found = [];
+        const seed = nextFeedSeed() || state.quick.items[0] || state.recent.items[0] || null;
+        if (seed) {
+          try { const res = await api.discover(seed.videoId); found = uniqueTracks(res?.recommendations); } catch { /* shelves next */ }
+        }
+        if (!found.length && feedShelfPage <= 20) {
+          try {
+            const res = await api.homeShelves(feedShelfPage);
+            feedShelfPage += 1;
+            for (const shelf of (res?.shelves || [])) found.push(...uniqueTracks(shelf.items));
+          } catch { /* stalled below */ }
+        }
+        if (destroyed) return;
+        const fresh = found.filter((t) => !feedSeen.has(t.videoId));
+        for (const t of fresh.slice(0, 30)) { feedSeen.add(t.videoId); feed = [...feed, { kind: 'song', track: t }]; added += 1; }
+        addFeedSeeds(fresh);
+      }
+      if (!added) feedStalled = true;
+    } finally {
+      if (!destroyed) feedLoading = false;
+    }
+    if (!destroyed && !feedStalled && nearBottom()) {
+      clearTimeout(fillTimer);
+      fillTimer = setTimeout(() => { if (!destroyed && !feedLoading && nearBottom()) loadMoreFeed(); }, 1500);
+    }
+  }
+  async function startFeed() {
+    resetFeed();
+    if (!session.authenticated) return;
+    addFeedSeeds(state.quick.items);
+    addFeedSeeds(state.recent.items);
+    if (!feedSeeds.length) {
+      try { addFeedSeeds((await api.recentHistory())?.tracks); } catch { /* next source */ }
+      if (destroyed) return;
+      if (!feedSeeds.length) {
+        try { const smart = await api.smartMix(); addFeedSeeds(smart?.mix); addFeedSeeds(smart?.discovery); } catch { /* retry button */ }
+      }
+      if (destroyed) return;
+    }
+    await loadMoreFeed();
+    await loadMoreFeed();
+  }
+  function retryFeed() { feedStalled = false; loadMoreFeed(); }
+  function playFeedSong(track) {
+    const songs = feed.filter((x) => x.kind === 'song').map((x) => x.track);
+    const index = songs.findIndex((t) => t.videoId === track.videoId);
+    playQueue(songs, Math.max(0, index));
+  }
+  function playFeedMix(item) { playQueue(item.tracks, 0); }
+
+  onMount(() => {
+    pageEl = document.querySelector('[data-page-scroll]');
+    pageEl?.addEventListener('scroll', onPageScroll, { passive: true });
+    return () => pageEl?.removeEventListener('scroll', onPageScroll);
+  });
 
   function uniqueTracks(list) {
     const seen = new Set();
@@ -371,6 +505,34 @@
       {/each}
     </Shelf>
   {/if}
+
+  {#if session.authenticated}
+    <section class="feed">
+      <header class="feed-head"><h2 class="display">Recommended for you</h2></header>
+      {#if feed.length}
+        <div class="feed-list">
+          {#each feed as item (item.kind === 'mix' ? item.id : 'song-' + item.track.videoId)}
+            {#if item.kind === 'mix'}
+              <button class="feed-mix" onclick={() => playFeedMix(item)} aria-label={`Play ${item.title}`}>
+                <img src={art(item.image, 160)} alt="" loading="lazy" decoding="async" draggable="false" />
+                <span class="feed-copy"><strong>{item.title}</strong><small>{item.subtitle}</small></span>
+                <span class="feed-play"><Icon name="play" size={16} /></span>
+              </button>
+            {:else}
+              <TrackRow track={item.track} compact showAlbum={false} onplay={() => playFeedSong(item.track)} />
+            {/if}
+          {/each}
+        </div>
+      {/if}
+      {#if feedLoading && !feed.length}
+        <p class="feed-note">Finding songs for you…</p>
+      {:else if feedLoading}
+        <p class="feed-note">Loading more…</p>
+      {:else if feedStalled}
+        <p class="feed-note">Nothing new right now. <button class="btn-pill btn-glass" onclick={retryFeed}>Try again</button></p>
+      {/if}
+    </section>
+  {/if}
 </div>
 
 <style>
@@ -409,4 +571,22 @@
   @container (max-width: 1500px) { .quick-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   @container (max-width: 1050px) { .quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @container (max-width: 620px) { .quick-grid { grid-template-columns: 1fr; } }
+  .feed { display: grid; gap: var(--s3); min-width: 0; }
+  .feed-head h2 { margin: 0; font-size: 21px; font-weight: 650; letter-spacing: -0.02em; }
+  .feed-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px var(--s6); align-items: start; }
+  @container (max-width: 1050px) { .feed-list { grid-template-columns: 1fr; } }
+  .feed-mix {
+    grid-column: 1 / -1; display: flex; align-items: center; gap: var(--s4); width: 100%;
+    padding: var(--s3); border-radius: var(--r-card, 20px); text-align: left;
+    background: var(--glass); border: 1px solid var(--glass-line);
+    transition: background var(--t-fast), transform var(--t-fast);
+  }
+  .feed-mix:hover { background: var(--glass-hover); }
+  .feed-mix:active { transform: scale(0.995); }
+  .feed-mix img { width: 64px; height: 64px; border-radius: 14px; object-fit: cover; flex: none; background: rgb(255 255 255 / 0.06); }
+  .feed-copy { min-width: 0; flex: 1; display: grid; gap: 2px; }
+  .feed-copy strong { font-size: 16px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .feed-copy small { color: var(--text-3); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .feed-play { display: grid; place-items: center; width: 38px; height: 38px; flex: none; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
+  .feed-note { color: var(--text-3); font-size: 13px; padding: var(--s3) 0; }
 </style>
