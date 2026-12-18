@@ -12,6 +12,22 @@
   const liked = $derived(player.liked.has(track.videoId));
   const items = () => menuItems ?? trackMenu(track);
 
+  // ↑/↓ walk the list, Home/End jump to its ends; the page's volume keys stay out of it.
+  function onKey(e) {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter') { e.preventDefault(); onplay?.(); return; }
+    if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.preventDefault(); openMenu(e, items()); return; }
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key) || e.ctrlKey || e.altKey || e.metaKey) return;
+    const scope = e.currentTarget.closest('.scroll, [data-page-scroll], [role="dialog"]') || document;
+    const rows = [...scope.querySelectorAll('[role="row"]')];
+    const i = rows.indexOf(e.currentTarget);
+    const to = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : i + (e.key === 'ArrowDown' ? 1 : -1);
+    if (to < 0 || to >= rows.length) return;
+    e.preventDefault();
+    rows[to].focus();
+    rows[to].scrollIntoView({ block: 'nearest' });
+  }
+
   function play(e) {
     e?.stopPropagation();
     if (isCurrent) togglePlay(); else onplay?.();
@@ -24,11 +40,9 @@
   class:current={isCurrent}
   role="row"
   tabindex="0"
+  aria-label="{track.title}, {track.artist}{isCurrent ? ', playing' : ''}"
   ondblclick={() => onplay?.()}
-  onkeydown={(e) => {
-    if (e.key === 'Enter') onplay?.();
-    if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) openMenu(e, items());
-  }}
+  onkeydown={onKey}
   oncontextmenu={(e) => openMenu(e, items())}
 >
   <div class="lead">

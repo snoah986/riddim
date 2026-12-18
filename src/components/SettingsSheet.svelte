@@ -1,6 +1,7 @@
 <script>
   // Settings: a glass modal sheet with side tabs. Esc or the backdrop closes it.
   import { onMount } from 'svelte';
+  import { shortcuts } from '../lib/shortcuts.js';
   import Icon from './Icon.svelte';
   import PhoneControls from './PhoneControls.svelte';
   import {
@@ -33,12 +34,6 @@
     catch (err) { toast(err?.message || 'Couldn’t clear downloads.'); }
   }
 
-  const shortcuts = [
-    ['Space', 'Play / pause'], ['← →', 'Back / forward 5s (Shift: 15s)'], ['Ctrl ← →', 'Previous / next'],
-    ['↑ ↓', 'Volume'], ['M', 'Mute'], ['S', 'Shuffle'], ['R', 'Repeat'], ['L', 'Like'],
-    ['Q', 'Queue'], ['Y', 'Lyrics'], ['F', 'Now Playing'], ['T', 'Theatre'], ['V', 'Now Playing layout'],
-    ['Ctrl K or /', 'Search'], ['Ctrl B', 'Collapse sidebar'], ['Ctrl Shift P', 'Party mode'], ['Alt ← →', 'Back / forward'],
-  ];
 </script>
 
 {#snippet toggle(on, set, label)}

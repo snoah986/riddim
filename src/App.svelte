@@ -21,12 +21,13 @@
   import Profile from './pages/Profile.svelte';
   import Party from './pages/Party.svelte';
   import PartyConfirm from './components/PartyConfirm.svelte';
+  import ShortcutSheet from './components/ShortcutSheet.svelte';
   import { party, togglePartyMode, initParty, onTrackChange } from './lib/stores/party.svelte.js';
   import { settingsUi, openSettings, prefs } from './lib/stores/settings.svelte.js';
-  import { np, toggleNowPlaying, toggleTheatre } from './lib/stores/nowplaying.svelte.js';
+  import { np, toggleNowPlaying, toggleTheatre, openNowPlaying } from './lib/stores/nowplaying.svelte.js';
   import { session, boot } from './lib/stores/session.svelte.js';
-  import { loadPlaylists, loadFavoriteArtists } from './lib/stores/library.svelte.js';
-  import { ui, nav, go, goBack, goForward, togglePanel } from './lib/stores/ui.svelte.js';
+  import { loadPlaylists, loadFavoriteArtists, playlistDialog } from './lib/stores/library.svelte.js';
+  import { ui, nav, go, goBack, goForward, togglePanel, menu } from './lib/stores/ui.svelte.js';
   import {
     player, togglePlay, next, previous, seekBy, setVolume, toggleMute,
     toggleShuffle, cycleRepeat, toggleLike, loadLikes,
@@ -94,8 +95,18 @@
     return t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
   }
 
+  // Space and Enter belong to a focused button, link, tab or switch.
+  function activates(e) {
+    const t = e.target;
+    return (e.key === ' ' || e.key === 'Enter') && t instanceof HTMLElement
+      && !!t.closest('button, a[href], summary, [role="button"], [role="switch"], [role="tab"], [role="menuitem"], [role="option"]');
+  }
+  // Something modal is on top: Esc belongs to it.
+  const overlayOpen = () => np.open || settingsUi.open || menu.open || party.confirmOff || ui.shortcutsOpen || playlistDialog.open;
+
   function onKey(e) {
     if (session.phase !== 'app') return;
+    if (e.defaultPrevented) return;
     const k = e.key;
     const ctrl = e.ctrlKey || e.metaKey;
     if (ctrl && e.shiftKey && k.toLowerCase() === 'p') { e.preventDefault(); togglePartyMode(); return; }
@@ -104,7 +115,15 @@
     if (ctrl && k.toLowerCase() === 'b') { e.preventDefault(); ui.sidebarCollapsed = !ui.sidebarCollapsed; userCollapsed = ui.sidebarCollapsed; return; }
     if (e.altKey && k === 'ArrowLeft') { e.preventDefault(); goBack(); return; }
     if (e.altKey && k === 'ArrowRight') { e.preventDefault(); goForward(); return; }
-    if (typing(e)) return;
+    if (typing(e) || activates(e)) return;
+    if (k === 'Escape') {
+      if (overlayOpen()) return;
+      if (ui.panelOpen && !panelPinned) { e.preventDefault(); togglePanel(); }
+      else if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) document.activeElement.blur();
+      return;
+    }
+    if (k === '?' && !ctrl && !e.altKey) { e.preventDefault(); ui.shortcutsOpen = !ui.shortcutsOpen; return; }
+    if (ui.shortcutsOpen) return;
     if (ctrl && k === 'ArrowRight') { e.preventDefault(); next(); return; }
     if (ctrl && k === 'ArrowLeft') { e.preventDefault(); previous(); return; }
     if (ctrl || e.altKey) return;
@@ -122,6 +141,8 @@
       case 'y': case 'Y': togglePanel('lyrics'); break;
       case 'f': case 'F': toggleNowPlaying(); break;
       case 't': case 'T': toggleTheatre(); break;
+      // In Now Playing, V cycles the layout (NowPlaying.svelte); from anywhere else it opens it.
+      case 'v': case 'V': if (!np.open) openNowPlaying(); break;
       case '/': e.preventDefault(); document.querySelector('[data-search-input]')?.focus(); break;
     }
   }
@@ -170,6 +191,7 @@
   {#if session.phase === 'welcome'}<Welcome />{/if}
   {#if settingsUi.open}<SettingsSheet />{/if}
   {#if party.confirmOff}<PartyConfirm />{/if}
+  {#if ui.shortcutsOpen}<ShortcutSheet />{/if}
 {/if}
 
 <ContextMenu />
