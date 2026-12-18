@@ -29,7 +29,7 @@
   }
 </script>
 
-<div class="page">
+<div class="page cols">
   {#if !search.query.trim()}
     <h1 class="display">Search</h1>
     {#if search.recent.length}
@@ -164,8 +164,8 @@
   .top:hover .bigplay { opacity: 1; transform: none; }
   .list, .rows { display: grid; gap: 2px; align-content: start; }
 
-  .cards { display: grid; grid-auto-flow: column; grid-auto-columns: clamp(150px, 12vw, 210px); gap: var(--s5); overflow-x: auto; padding-bottom: var(--s2); scroll-snap-type: x proximity; scrollbar-width: none; }
-  .cards.wrap { grid-auto-flow: row; grid-template-columns: repeat(auto-fill, minmax(clamp(150px, 12vw, 210px), 1fr)); overflow: visible; }
+  .cards { display: grid; grid-auto-flow: column; grid-auto-columns: calc((100cqi - (var(--cols) - 1) * var(--s5)) / var(--cols)); gap: var(--s5); overflow-x: auto; padding-bottom: var(--s2); scroll-snap-type: x proximity; scrollbar-width: none; }
+  .cards.wrap { grid-auto-flow: row; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); overflow: visible; }
   .card { display: grid; gap: var(--s2); text-align: left; scroll-snap-align: start; }
   .art { aspect-ratio: 1; border-radius: var(--r-card); overflow: hidden; background: rgb(255 255 255 / 0.05); transition: transform var(--t-page) var(--ease-spring), box-shadow var(--t-page); }
   .art.round { border-radius: 50%; }
@@ -174,5 +174,5 @@
   .t { font-weight: 600; font-size: 14px; }
   .s { font-size: 13px; color: var(--text-2); }
 
-  @media (max-width: 1100px) { .top-grid { grid-template-columns: 1fr; } }
+  @container (max-width: 1000px) { .top-grid { grid-template-columns: 1fr; } }
 </style>

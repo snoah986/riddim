@@ -64,7 +64,8 @@
   .album { flex: 1 1 0; min-width: 0; }
   .liked, .dur, .more { flex: none; }
   .dur { width: 44px; }
-  .row:hover, .row:focus-visible { background: rgb(255 255 255 / 0.07); outline: none; }
+  .row:hover, .row:focus-visible { background: rgb(255 255 255 / 0.07); }
+  .row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .row.current { background: rgb(var(--accent-rgb) / 0.1); }
   .row.current .title { color: var(--accent); }
 
@@ -91,5 +92,9 @@
   .liked { color: var(--accent); display: grid; }
   .dur { color: var(--text-3); font-size: 13px; text-align: right; }
   .more { opacity: 0; width: 32px; height: 32px; }
+  /* Spec §18: under 1280px the song table drops the Album column. */
+  @media (max-width: 1280px) { .album { display: none; } }
+  :global([data-density='compact']) .row { padding-block: 3px; }
+  :global([data-density='compact']) .thumb { width: 38px; height: 38px; border-radius: 8px; }
   .row:hover .more, .row:focus-within .more { opacity: 1; }
 </style>

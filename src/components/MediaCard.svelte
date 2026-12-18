@@ -110,6 +110,7 @@
     box-shadow: 0 18px 40px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(var(--card-rgb) / 0.3), 0 10px 46px rgb(var(--card-rgb) / 0.34);
   }
   .card:focus-visible { outline: none; }
+  .card:focus-visible .art { outline: 2px solid var(--accent); outline-offset: 3px; }
   .card:focus-visible .t { color: var(--accent); }
   .playbtn {
     position: absolute; right: var(--s3); bottom: var(--s4);

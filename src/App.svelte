@@ -209,6 +209,8 @@
   .player-area {
     position: absolute; left: var(--s3); right: var(--s3); bottom: var(--player-gap); z-index: 30;
   }
-  .route { animation: page var(--t-page) var(--ease-out); }
+  /* On a 6K screen the page stops growing at a comfortable width and centres;
+     the grids inside still go up to 9 cards a row. */
+  .route { animation: page var(--t-page) var(--ease-out); max-width: 3200px; margin-inline: auto; }
   @keyframes page { from { opacity: 0; transform: translateY(6px); } }
 </style>

@@ -18,11 +18,14 @@
   const liked = $derived(track ? player.liked.has(track.videoId) : false);
   const volIcon = $derived(player.muted || player.volume === 0 ? 'volumeOff' : player.volume < 0.5 ? 'volumeLow' : 'volume');
   let soundOpen = $state(false);
+  // Spec §18: under 1280px the volume slider lives behind its button.
+  let volOpen = $state(false);
+  const volTucked = $derived(ui.windowWidth < 1280);
 
   function wheelVolume(e) { e.preventDefault(); setVolume(player.volume + (e.deltaY < 0 ? 0.05 : -0.05)); }
 </script>
 
-<svelte:window onclick={() => (soundOpen = false)} />
+<svelte:window onclick={() => { soundOpen = false; volOpen = false; }} />
 
 <div class="player glass" class:empty={!track}>
   <!-- Now playing -->
@@ -75,11 +78,25 @@
     </div>
     <button class="icon-btn" class:on={ui.panelOpen && ui.panelTab === 'queue'} onclick={() => togglePanel('queue')} aria-label="Queue" title="Queue (Q)"><Icon name="queue" size={19} /></button>
     <button class="icon-btn" class:on={ui.panelOpen && ui.panelTab === 'lyrics'} onclick={() => togglePanel('lyrics')} aria-label="Lyrics" title="Lyrics (Y)"><Icon name="lyrics" size={19} /></button>
-    <div class="volume" onwheel={wheelVolume}>
-      <button class="icon-btn" onclick={toggleMute} aria-label={player.muted ? 'Unmute' : 'Mute'} title="Mute (M)"><Icon name={volIcon} size={19} /></button>
-      <input type="range" min="0" max="1" step="0.01" value={player.muted ? 0 : player.volume}
-             style:--v="{(player.muted ? 0 : player.volume) * 100}%"
-             oninput={(e) => setVolume(Number(e.currentTarget.value))} aria-label="Volume" />
+    <div class="volume" class:tucked={volTucked} onwheel={wheelVolume}>
+      {#if volTucked}
+        <button class="icon-btn" class:on={volOpen} onclick={(e) => { e.stopPropagation(); volOpen = !volOpen; soundOpen = false; }}
+                aria-label="Volume" aria-expanded={volOpen} title="Volume (↑ ↓, M to mute)"><Icon name={volIcon} size={19} /></button>
+        {#if volOpen}
+          <div class="volpop glass" role="dialog" aria-label="Volume" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
+            <button class="icon-btn" onclick={toggleMute} aria-label={player.muted ? 'Unmute' : 'Mute'} title="Mute (M)"><Icon name={volIcon} size={18} /></button>
+            <input type="range" min="0" max="1" step="0.01" value={player.muted ? 0 : player.volume}
+                   style:--v="{(player.muted ? 0 : player.volume) * 100}%"
+                   oninput={(e) => setVolume(Number(e.currentTarget.value))} aria-label="Volume" />
+            <span class="tnum pct">{Math.round((player.muted ? 0 : player.volume) * 100)}</span>
+          </div>
+        {/if}
+      {:else}
+        <button class="icon-btn" onclick={toggleMute} aria-label={player.muted ? 'Unmute' : 'Mute'} title="Mute (M)"><Icon name={volIcon} size={19} /></button>
+        <input type="range" min="0" max="1" step="0.01" value={player.muted ? 0 : player.volume}
+               style:--v="{(player.muted ? 0 : player.volume) * 100}%"
+               oninput={(e) => setVolume(Number(e.currentTarget.value))} aria-label="Volume" />
+      {/if}
     </div>
     <button class="icon-btn" onclick={() => openNowPlaying()} aria-label="Expand" title="Now Playing (F)"><Icon name="expand" size={18} /></button>
   </div>
@@ -150,9 +167,17 @@
   }
   @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(0.96); } }
 
-  @media (max-width: 1280px) {
-    .volume input { display: none; }
+  .volume.tucked { position: relative; }
+  .volpop {
+    position: absolute; bottom: calc(100% + 18px); right: -8px;
+    display: flex; align-items: center; gap: var(--s2);
+    padding: var(--s2) var(--s4) var(--s2) var(--s2); border-radius: var(--r-pill);
+    background-color: rgb(16 16 18 / 0.9); box-shadow: var(--shadow-float);
+    animation: pop var(--t-panel) var(--ease-spring);
   }
+  .volpop input { width: 140px; }
+  .volpop input::-webkit-slider-thumb { transform: scale(1); }
+  .pct { width: 28px; text-align: right; font-size: 12px; color: var(--text-2); }
   @media (max-width: 900px) {
     .player { grid-template-columns: minmax(0, 1fr) auto; gap: var(--s3); }
     .transport :global(.scrub), .tools > :not(.volume):not(:last-child) { display: none; }

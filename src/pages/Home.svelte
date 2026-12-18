@@ -405,5 +405,8 @@
   kbd { font: 600 12px var(--font); padding: 2px 7px; border-radius: 7px; border: 1px solid var(--glass-line); color: var(--text-1); }
   .quick-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px var(--s3); }
   .quick-grid :global(.row) { gap: var(--s2); }
-  @media (max-width: 1400px) { .quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  /* Quick picks: 4 columns on a wide shelf, down to 1 in a narrow window. */
+  @container (max-width: 1500px) { .quick-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @container (max-width: 1050px) { .quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @container (max-width: 620px) { .quick-grid { grid-template-columns: 1fr; } }
 </style>
