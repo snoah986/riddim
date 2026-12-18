@@ -20,6 +20,8 @@ const EMPTY_STATE = () => ({ current_track: null, is_playing: false, current_tim
 export const IS_IOS = typeof navigator !== 'undefined'
   && (/iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 
+export const IS_ANDROID = typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
+
 export const S = $state({
   registry: false,          // served by the published phone app at /
   token: getItem('myriddim.remoteToken') || '',
@@ -1044,7 +1046,19 @@ export async function playSavedTrack(trackId) {
 function playLocalStep(step) {
   const nextIndex = S.localIndex + step;
   if (nextIndex >= 0 && nextIndex < S.localQueue.length) playLocalIndex(nextIndex);
-  else if (step > 0) stopLocalPlayback();
+  else if (step > 0) finishLocalQueue();
+}
+// The end of the list pauses on the last song instead of stopping, so the
+// lock screen and notification card stay until the app is swiped away.
+function finishLocalQueue() {
+  wantPlay = false;
+  cancelCrossfade();
+  const audio = localAudio();
+  try { audio.pause(); audio.currentTime = 0; } catch { /* ignore */ }
+  try { navigator.mediaSession.playbackState = 'paused'; } catch { /* ignore */ }
+  syncMediaPosition(audio);
+  renderLocalTransport();
+  render();
 }
 
 // One tap must show the new state, so the button flips here first.
@@ -1204,14 +1218,17 @@ let mirrorOn = false, mirrorUrl = null, mirrorAt = 0, mirrorTryAt = 0;
 const APP_TITLE = 'Riddim Remote';
 function silentLoopUrl() {
   if (mirrorUrl) return mirrorUrl;
-  const rate = 8000, seconds = 2, samples = rate * seconds;
-  const buffer = new ArrayBuffer(44 + samples * 2);
+  // Ten seconds: Android only gives media of 5 seconds or more a
+  // notification. 8-bit mono keeps it at 80 KB; 128 is silence in 8-bit PCM.
+  const rate = 8000, seconds = 10, samples = rate * seconds;
+  const buffer = new ArrayBuffer(44 + samples);
   const view = new DataView(buffer);
   const put = (offset, text) => { for (let i = 0; i < text.length; i += 1) view.setUint8(offset + i, text.charCodeAt(i)); };
-  put(0, 'RIFF'); view.setUint32(4, 36 + samples * 2, true); put(8, 'WAVE'); put(12, 'fmt ');
+  put(0, 'RIFF'); view.setUint32(4, 36 + samples, true); put(8, 'WAVE'); put(12, 'fmt ');
   view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
-  view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
-  put(36, 'data'); view.setUint32(40, samples * 2, true);
+  view.setUint32(24, rate, true); view.setUint32(28, rate, true); view.setUint16(32, 1, true); view.setUint16(34, 8, true);
+  put(36, 'data'); view.setUint32(40, samples, true);
+  new Uint8Array(buffer, 44).fill(128);
   mirrorUrl = URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
   return mirrorUrl;
 }
@@ -1230,31 +1247,49 @@ export function syncMirror(force) {
   }
   const session = navigator.mediaSession;
   const id = track.videoId || track.id;
-  // iOS shows a card only for real media, so the keeper plays the same song
-  // muted. It costs data; the silent loop is the fallback when that fails.
-  if (audio.dataset.vid !== id) {
-    audio.dataset.vid = id;
-    audio.loop = false;
-    audio.muted = true;
-    audio.src = S.token
-      ? `${base}/api/proxy/${encodeURIComponent(id)}?audio=1&token=${encodeURIComponent(S.token)}`
-      : silentLoopUrl();
-    mirrorOn = false;
-  }
   const clock = desktopClock();
-  if (!mirrorOn && Date.now() >= mirrorTryAt) {
-    mirrorTryAt = Date.now() + 4000;
-    audio.muted = true;
-    if (Number.isFinite(clock.position)) { try { audio.currentTime = clock.position; } catch { /* not ready */ } }
-    const started = audio.play();
-    if (started && started.then) {
-      started.then(() => { mirrorOn = true; }).catch(() => {
-        audio.src = silentLoopUrl(); audio.loop = true; audio.muted = false;
-        audio.play().then(() => { mirrorOn = true; }).catch(() => { mirrorTryAt = Date.now() + 8000; });
-      });
+  if (IS_ANDROID) {
+    // Chrome on Android gives muted media no notification, so the keeper is
+    // a silent loop that is not muted. It follows the computer's play and
+    // pause: a paused card stays in the shade until it is swiped away, and
+    // other apps' sound is not held off while nothing plays.
+    if (audio.dataset.vid !== 'silent') {
+      audio.dataset.vid = 'silent';
+      audio.src = silentLoopUrl(); audio.loop = true; audio.muted = false; audio.volume = 1;
+      mirrorOn = false;
     }
-  } else if (mirrorOn && clock.playing && Number.isFinite(clock.position) && Math.abs((audio.currentTime || 0) - clock.position) > 3) {
-    try { audio.currentTime = clock.position; } catch { /* ignore */ }
+    if (clock.playing && audio.paused && Date.now() >= mirrorTryAt) {
+      mirrorTryAt = Date.now() + 4000;
+      audio.play().then(() => { mirrorOn = true; }).catch(() => { mirrorTryAt = Date.now() + 8000; });
+    } else if (!clock.playing && !audio.paused) {
+      try { audio.pause(); } catch { /* ignore */ }
+    }
+  } else {
+    // iOS shows a card only for real media, so the keeper plays the same song
+    // muted. It costs data; the silent loop is the fallback when that fails.
+    if (audio.dataset.vid !== id) {
+      audio.dataset.vid = id;
+      audio.loop = false;
+      audio.muted = true;
+      audio.src = S.token
+        ? `${base}/api/proxy/${encodeURIComponent(id)}?audio=1&token=${encodeURIComponent(S.token)}`
+        : silentLoopUrl();
+      mirrorOn = false;
+    }
+    if (!mirrorOn && Date.now() >= mirrorTryAt) {
+      mirrorTryAt = Date.now() + 4000;
+      audio.muted = true;
+      if (Number.isFinite(clock.position)) { try { audio.currentTime = clock.position; } catch { /* not ready */ } }
+      const started = audio.play();
+      if (started && started.then) {
+        started.then(() => { mirrorOn = true; }).catch(() => {
+          audio.src = silentLoopUrl(); audio.loop = true; audio.muted = false;
+          audio.play().then(() => { mirrorOn = true; }).catch(() => { mirrorTryAt = Date.now() + 8000; });
+        });
+      }
+    } else if (mirrorOn && clock.playing && Number.isFinite(clock.position) && Math.abs((audio.currentTime || 0) - clock.position) > 3) {
+      try { audio.currentTime = clock.position; } catch { /* ignore */ }
+    }
   }
   publishMetadata(track);
   // iOS falls back to the page title when it ignores the metadata.
@@ -1299,6 +1334,7 @@ function initMediaSession() {
       S.rs.is_playing = false; stateAt = performance.now();
       try { navigator.mediaSession.playbackState = 'paused'; } catch { /* ignore */ }
       send('set_playing', false);
+      syncMirror(true);
     },
     stop: () => { if (S.local) stopLocalPlayback(); },
     seekbackward: (details) => {
@@ -1348,6 +1384,10 @@ function initMediaSession() {
       if (onDesktop()) send('next');
     },
   };
+  // iOS swaps the lock screen's previous/next buttons for 10 second skips
+  // when seek handlers exist. A music app wants the track buttons; the
+  // scrubber (seekto) still moves inside the song.
+  if (IS_IOS) { handlers.seekbackward = null; handlers.seekforward = null; }
   for (const [action, handler] of Object.entries(handlers)) {
     try { session.setActionHandler(action, handler); } catch { /* action not supported */ }
   }
