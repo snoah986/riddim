@@ -15,10 +15,30 @@ export function clock(seconds) {
   return h ? `${h}:${String(m).padStart(2, '0')}:${r}` : `${m}:${r}`;
 }
 
+/** Query params the backend used to tack onto artwork URLs. Google's image
+ *  hosts don't know them and can refuse the image, so drop them. */
+const JUNK_PARAMS = /[?&](?:w|h|resize)=[^&#]*/g;
+
+/** Strip the backend's made-up size params, keeping any real ones (sqp, rs). */
+export function cleanArt(url) {
+  if (!url || typeof url !== 'string') return url;
+  if (!/[?&](?:w|h|resize)=/.test(url)) return url;
+  const [base, ...rest] = url.split('#');
+  const q = base.indexOf('?');
+  if (q < 0) return url;
+  const kept = base.slice(q).replace(JUNK_PARAMS, '').replace(/^&/, '');
+  const clean = base.slice(0, q) + (kept && kept !== '?' ? (kept.startsWith('?') ? kept : `?${kept}`) : '');
+  return rest.length ? `${clean}#${rest.join('#')}` : clean;
+}
+
 /** Larger YouTube artwork from a thumbnail URL. */
 export function art(url, size = 544) {
+  url = cleanArt(url);
   if (!url) return url;
-  if (/googleusercontent\.com|ggpht\.com/.test(url)) return url.replace(/=w\d+-h\d+[^&?#]*/, `=w${size}-h${size}-l90-rj`);
+  if (/googleusercontent\.com|ggpht\.com/.test(url)) {
+    if (/=w\d+-h\d+/.test(url)) return url.replace(/=w\d+-h\d+[^&?#]*/, `=w${size}-h${size}-l90-rj`);
+    if (/=s\d+/.test(url)) return url.replace(/=s\d+/, `=s${size}`);
+  }
   return url;
 }
 
