@@ -11,7 +11,7 @@
 <div class="backdrop" aria-hidden="true">
   {#if track?.thumbnail}
     {#key track.videoId}
-      <img class="drift" src={art(track.thumbnail, 1200)} alt="" />
+      <div class="drift"><img src={art(track.thumbnail, 120)} alt="" /></div>
     {/key}
   {/if}
   <div class="blob a"></div>
@@ -24,11 +24,14 @@
 <style>
   .backdrop { position: absolute; inset: 0; overflow: hidden; background: #050506; }
   .drift {
-    position: absolute; inset: -12%;
-    width: 124%; height: 124%; object-fit: cover;
-    filter: blur(36px) saturate(1.35) brightness(0.6);
+    position: absolute; inset: -12%; overflow: hidden;
     animation: drift 38s ease-in-out infinite alternate, fade 1.2s var(--ease-out);
     transform: scale(calc(1.08 + var(--pulse, 0) * 0.025));
+  }
+  /* Blur a 1/8-size copy and scale it up, so the drift animates a cheap layer. */
+  .drift img {
+    width: 12.5%; height: 12.5%; object-fit: cover; transform: scale(8); transform-origin: 0 0;
+    filter: blur(4.5px) saturate(1.35) brightness(0.6);
   }
   @keyframes drift {
     0% { translate: -3% -2%; rotate: -2deg; }
@@ -38,7 +41,10 @@
   @keyframes fade { from { opacity: 0; } }
   .blob {
     position: absolute; width: 60vmax; height: 60vmax; border-radius: 50%;
-    filter: blur(80px); mix-blend-mode: screen; opacity: 0.45;
+    mix-blend-mode: screen; opacity: 0.45;
+    /* A soft radial falloff instead of an 80px live blur. */
+    -webkit-mask-image: radial-gradient(closest-side, #000 25%, transparent 100%);
+    mask-image: radial-gradient(closest-side, #000 25%, transparent 100%);
   }
   .a { background: var(--wash-1, #1b3a4f); left: -15vmax; top: -20vmax; animation: orbit 46s linear infinite; }
   .b { background: var(--wash-2, #102030); right: -20vmax; bottom: -25vmax; animation: orbit 58s linear infinite reverse; }

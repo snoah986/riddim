@@ -54,7 +54,7 @@
       <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
     {/if}
   </div>
-  {#if track.thumbnail}<img class="thumb" src={art(track.thumbnail, 96)} alt="" loading="lazy" />{/if}
+  {#if track.thumbnail}<img class="thumb" src={art(track.thumbnail, 96)} alt="" loading="lazy" decoding="async" />{/if}
   <div class="meta">
     <span class="title ellipsis">{track.title}</span>
     <span class="artist ellipsis">{track.artist}</span>
@@ -68,6 +68,8 @@
 
 <style>
   .row {
+    /* Long playlists: off-screen rows skip layout and paint until scrolled to. */
+    content-visibility: auto; contain-intrinsic-size: auto 56px;
     display: flex; align-items: center; gap: var(--s3);
     padding: 6px var(--s3); border-radius: var(--r-row);
     transition: background var(--t-fast);

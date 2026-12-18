@@ -179,7 +179,7 @@
   .volpop input::-webkit-slider-thumb { transform: scale(1); }
   .pct { width: 28px; text-align: right; font-size: 12px; color: var(--text-2); }
   @media (max-width: 900px) {
-    .player { grid-template-columns: minmax(0, 1fr) auto; gap: var(--s3); }
+    .player { grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--s3); }
     .transport :global(.scrub), .tools > :not(.volume):not(:last-child) { display: none; }
     .buttons .icon-btn:first-child, .buttons .icon-btn:last-child, .buttons .icon-btn:nth-child(2) { display: none; }
   }

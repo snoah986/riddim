@@ -235,7 +235,12 @@
   /* Under 2400px the panel overlays content instead of squeezing it. */
   .shell:not(.pinned) .panel-area {
     position: absolute; right: var(--s3); top: var(--titlebar-h); bottom: 0; z-index: 15;
-    filter: drop-shadow(0 20px 50px rgb(0 0 0 / 0.55));
+  }
+  /* A filter here would cut the panel's backdrop blur off from the page behind
+     it, so the floating panel gets its shadow and a denser glass directly. */
+  .shell:not(.pinned) .panel-area > :global(.panel) {
+    box-shadow: 0 20px 50px rgb(0 0 0 / 0.55);
+    background-color: rgb(14 14 16 / 0.72);
   }
   .player-area {
     position: absolute; left: var(--s3); right: var(--s3); bottom: var(--player-gap); z-index: 30;

@@ -73,7 +73,8 @@
 >
   <div class="art">
     {#if image}
-      <img src={art(image, 360)} alt="" loading="lazy" draggable="false" />
+      <img src={art(image, 360)} srcset="{art(image, 360)} 360w, {art(image, 720)} 720w" sizes="(min-width: 2400px) 340px, 230px"
+           alt="" loading="lazy" decoding="async" draggable="false" />
     {:else}
       <span class="ph"><Icon name={round ? 'user' : 'music'} size={26} /></span>
     {/if}
