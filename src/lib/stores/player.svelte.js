@@ -154,7 +154,7 @@ export function previous() {
   loadCurrent();
 }
 
-export function seek(seconds) { engine.seek(seconds); player.position = engine.el.currentTime; }
+export function seek(seconds) { engine.seek(seconds); player.position = engine.el.currentTime; positionState(true); }
 export function seekBy(delta) { seek((engine.el.currentTime || 0) + delta); }
 
 export function setVolume(v) {
@@ -311,6 +311,7 @@ engine.addEventListener('buffer', () => { player.buffered = engine.bufferedEnd; 
 engine.addEventListener('state', (e) => {
   player.playing = !!e.detail?.playing;
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = player.playing ? 'playing' : 'paused';
+  positionState(true);
 });
 engine.addEventListener('waiting', (e) => { player.waiting = !!e.detail?.waiting; });
 engine.addEventListener('deckerror', (e) => {
@@ -380,15 +381,15 @@ function updateMediaSession(track) {
 }
 
 let lastPositionPush = 0;
-function positionState() {
+function positionState(force = false) {
   if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState) return;
   const now = performance.now();
-  if (now - lastPositionPush < 1000) return;
+  if (!force && now - lastPositionPush < 1000) return;
   lastPositionPush = now;
   const duration = engine.el.duration;
   if (!Number.isFinite(duration) || duration <= 0) return;
   try {
-    navigator.mediaSession.setPositionState({ duration, playbackRate: 1, position: Math.min(duration, engine.el.currentTime) });
+    navigator.mediaSession.setPositionState({ duration, playbackRate: engine.rate || 1, position: Math.min(duration, engine.el.currentTime || 0) });
   } catch { /* ignore */ }
 }
 
@@ -408,6 +409,9 @@ if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
 export function stopAll() {
   engine.pause();
   engine.clearPreload();
+  if ('mediaSession' in navigator) {
+    try { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } catch { /* ignore */ }
+  }
   player.queue = [];
   player.index = -1;
   resetTheme();

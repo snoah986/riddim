@@ -24,7 +24,8 @@
         "backgroundColor": "#050506",
         "center": true,
         "visible": true,
-        "dragDropEnabled": false
+        "dragDropEnabled": false,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --enable-features=HardwareMediaKeyHandling"
       }
     ],
     "security": {
