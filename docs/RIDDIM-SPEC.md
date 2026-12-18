@@ -1,7 +1,7 @@
 # Riddim: full spec of the codebase and the work done so far
 
 For Freebuff, working on Sami's Windows PC. Written 18 December 2026 against
-`snoah986/riddim` **main = `472d796`** ("Rebuild phone page after merging PRs #18-#21").
+`snoah986/riddim` **main = `17894b9`** (PR #22, "Backdrop clips that actually get made, diagnostics, lyrics on first open").
 Read this first, then `HANDOFF.md` (route map and stage notes) and
 `docs/DESIGN-SPEC.md` (the approved visual and UX source of truth).
 
@@ -126,7 +126,7 @@ until run on Sami's PC** (see section 11).
   `clock`, `bytes`, `greeting`), `lyrics.js` (`finishLines`), `menus.js`
   (`trackMenu`), `songMenu.js` (`use:songMenu` action), `radio.js`,
   `mixes.js`, `playMix.js`, `shortcuts.js`, `theatre.js`, `warm.js`,
-  `nav.js`, `color/palette.js`, `wrapped/cards.js`.
+  `nav.js`, `diag.js` (diagnostics event log), `color/palette.js`, `wrapped/cards.js`.
 - **Pages** (`src/pages/`): Welcome (done, do not rebuild), Home, Search,
   Library, Album, Artist, Playlist, Profile, Downloads, Party, Wrapped, Soon.
 - **Components** (`src/components/`): TitleBar, Sidebar, SearchField,
@@ -136,7 +136,7 @@ until run on Sami's PC** (see section 11).
   CoverVideo, LyricsPanel, WordLyrics, LyricNudge, PlaylistDialog,
   PlaylistPicker, SettingsSheet, ShortcutSheet, PhoneButton, PhoneControls,
   PartyPill, PartyRequests, PartyConfirm, UpdatePill, ConnectionBanner,
-  ContextMenu, Toasts, PageHeader, Icon.
+  ContextMenu, Toasts, PageHeader, Diagnostics, Icon.
 - Styles: `src/styles/tokens.css`, `global.css`, `appearance.css`. Font Inter
   variable; "Inter Display" = `.display` (`opsz 32`).
 
@@ -276,6 +276,8 @@ All merged to `main`. Dates are 17-18 December 2026.
 | #19 | Bigger, editable queue (PC and phone) | QueueList, SidePanel, phone QueueSheet |
 | #20 | Song right-click menu everywhere; "Unknown artist" fix | `songMenu.js`, `track_palettes`, `repair_placeholder_listens` |
 | #21 | Instant play: warm streams before the click | `/api/stream/warm`, `src/lib/warm.js` |
+| #22 | Backdrop clips really get cut (yt-dlp in-process), diagnostics, lyrics on first open | `backend/media_engine.py`, `src/lib/diag.js`, `Diagnostics.svelte`, `lib/lyrics.js`, `stores/lyrics.svelte.js`, `stores/backdrop.svelte.js` |
+| #23 | This spec | `docs/RIDDIM-SPEC.md` |
 
 ---
 
@@ -360,6 +362,12 @@ All merged to `main`. Dates are 17-18 December 2026.
   `/api/video-offset` finds where the song starts and everything shifts. Nudge
   control ‹ +0.2s › in 0.1 s steps per song (`riddim.lyricNudge`); tap to reset.
 - `precise:false` shows "Estimated timing"; `gapAfter` shows breathing dots.
+- Loading (PR #22): `/api/lyrics` and `/api/karaoke-lyrics` are fetched in
+  parallel; line lyrics show first, word timing replaces them when ready
+  (35 s timeout). The intro shift runs afterwards and never blocks showing
+  lyrics. One quiet retry before an error; a result whose word timing errored
+  isn't cached. `LyricsPanel` reads the store status untracked (it used to
+  re-run the load on every status change, the first-open bug).
 
 ### Now Playing, Theatre, backdrop (PRs #4, #18)
 - Now Playing (`F`, or click artwork): layouts Lyrics / Cover / Cinematic
@@ -376,6 +384,20 @@ All merged to `main`. Dates are 17-18 December 2026.
   Phone: v2 clip ≤1080p H.264, cache cap 24 MB.
   (PR #4's approach failed because `/api/video-stream` serves progressive
   files, mostly 360p or none.)
+- **Clip cutting (PR #22, `backend/media_engine.py`):** yt-dlp runs
+  in-process with `ytdlp_options()` (it used to call a `yt-dlp` program on
+  PATH, which a pip install usually doesn't have, so clips were never made).
+  With ffmpeg: 14 s from 0:30, up to 4K. Without ffmpeg: picks an MP4 video
+  stream (up to 2160p for `quality=max`) and fetches the first ~14 s in 8 MB
+  byte ranges; players jump back to 0 at `clipSeconds`. `/api/media/backdrop`
+  reports `status`, `step`, `error` per job; `GET /api/media/diagnostics`
+  gives yt-dlp version, ffmpeg path, last 15 jobs, cached clip count. Front end
+  polls up to ~4 minutes and stops early on `failed`. The first clip for a
+  song can take a minute or two.
+- **Diagnostics:** Settings › About › **Copy diagnostics** copies a report
+  (current track, backdrop and lyrics state, tools, clip jobs, last 120
+  backdrop/lyrics events from `src/lib/diag.js`). Nothing is sent anywhere.
+  Ask Sami for this report when the backdrop or lyrics misbehave.
 - **Music video on the cover:** when there is an official video, a "Music
   video" button on the cover plays it muted and synced in the cover's place;
   remembered in `riddim.np.coverVideo`.
@@ -494,8 +516,9 @@ All merged to `main`. Dates are 17-18 December 2026.
   4. Leave the worker, manifest, `mobile-icon.svg`, `jsQR.js` alone.
   5. Redeploy; check the page title "Riddim", `/mobile-sw.js` shows the new
      cache name, `/api/registry/health` answers `{"ok": true}`.
-- Latest prompt: `/mnt/project-files/prompts/freebuff-publish-batch2.md`
+- Last publish prompt: `/mnt/project-files/prompts/freebuff-publish-batch2.md`
   (main `472d796`, mobile.html 390,136 bytes, sha256 `6e3c9913…077b`).
+  Since then PR #22 changed the page again (see section 10 for its hash).
   Earlier: `freebuff-publish-batch.md`, `-polish.md`, `-stage5.md`.
 - Worth checking in that worker (from PR #11): SoundCloud client-id refresh on
   401/403, `track_authorization` on transcoding URLs, and real 429/5xx (not
@@ -505,26 +528,23 @@ All merged to `main`. Dates are 17-18 December 2026.
 
 ---
 
-## 10. In progress right now
+## 10. Most recent work
 
-A separate thread ("Add video backdrop and letter lyrics") started at 02:49 UTC
-on 18 December to fix, after Sami updated to `472d796`:
-- **The 4K backdrop still doesn't show** on Sami's PC. It is adding a
-  diagnostics panel/log Sami can copy, to find the real cause on the PC.
-- **Lyrics don't load the first time**; they only appear after leaving and
-  reopening the lyrics view (a first-load race).
-It will open a PR. Avoid editing `Ambient.svelte`, `BackdropVideo.svelte`,
-`NowPlaying.svelte`, `LyricsPanel.svelte`, `WordLyrics.svelte`,
-`stores/lyrics*.svelte.js`, `stores/backdrop.svelte.js` and the backdrop route
-in `app.py` until that lands, or coordinate first.
+PR #22 (merged 18 December, 03:03 UTC) fixed why the 4K backdrop never
+appeared and why lyrics only loaded on the second open, and added the
+Copy diagnostics report (details in section 8). It is **not yet confirmed on
+Sami's PC**: if the backdrop still doesn't show, get the diagnostics report
+first rather than guessing. The phone page changed in #22, so the published
+site needs the section 9 update (main `17894b9`, `backend/static/mobile.html`
+390,242 bytes, sha256 `9f9360e4…ecf13d`).
 
 ---
 
 ## 11. Open issues and untested items
 
 Known broken or open:
-- 4K backdrop not showing on Sami's PC (section 10).
-- Lyrics first-load race (section 10).
+- 4K backdrop and lyrics first-open fixes (PR #22) not yet confirmed on
+  Sami's PC; use Copy diagnostics if either still fails.
 - `test_phone_page_and_web_copy_are_identical` fails (no `web/public/index.html`).
 - `npm run check` fails on the TS 7 tooling error.
 - Packaged installer builds can't self-update yet (plugin-updater TODO).
@@ -546,7 +566,7 @@ phones:**
 
 ## 12. Working checklist for Freebuff
 
-1. `git status` must be clean and `git log -1` should be `472d796` or later
+1. `git status` must be clean and `git log -1` should be `17894b9` or later
    on `main`. Make a branch for your work.
 2. Read the files you touch end to end; keep existing behaviour and storage
    keys.
