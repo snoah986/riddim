@@ -95,8 +95,29 @@ def _find_downloaded_file(prefix: Path) -> Path | None:
     return max(files, key=lambda path: path.stat().st_mtime_ns, default=None)
 
 
-def _generate_loop(track_id: str, cache_key: str, artist_name: str) -> None:
-    """Download a short video-only MP4 for a track in a background worker."""
+# Loop clip: CLIP_SECONDS of the video from CLIP_START (past most intros), or
+# from the start for a video too short for that. "max" quality is the desktop's
+# full-window backdrop (up to 4K, VP9 where YouTube has it); the default stays
+# H.264 up to 1080p so phones can play and cache it.
+CLIP_START = 30
+CLIP_SECONDS = 14
+LOOP_FORMATS = {
+    "default": "bestvideo[height<=1080][vcodec^=avc1]/bestvideo[height<=1080][ext=mp4]/bestvideo[height<=720]",
+    "max": ("bestvideo[height<=2160][vcodec^=vp09]/bestvideo[height<=2160][vcodec^=vp9]"
+            "/bestvideo[height<=1080][vcodec^=avc1]/bestvideo[height<=1080][ext=mp4]/bestvideo[height<=1080]"),
+}
+
+
+def _loop_key(track_or_artist_id: str, quality: str) -> str:
+    """Cache key for a loop; v2 = the longer clip, so old 8-second loops aren't reused."""
+    base = _safe_cache_key(track_or_artist_id)
+    if not base:
+        return ""
+    return f"{base}-v2-max" if quality == "max" else f"{base}-v2"
+
+
+def _generate_loop(track_id: str, cache_key: str, artist_name: str, quality: str = "default") -> None:
+    """Download a short video-only clip for a track in a background worker."""
     if not cache_key:
         return
     final_path = LOOP_DIR / f"{cache_key}.mp4"
@@ -119,21 +140,26 @@ def _generate_loop(track_id: str, cache_key: str, artist_name: str) -> None:
             target = f"https://www.youtube.com/watch?v={track_id}"
         else:
             target = f"ytsearch1:{artist_name} official music video"
-        command = [
-            yt_dlp,
-            "--downloader", "ffmpeg",
-            "--downloader-args", "ffmpeg_i:-ss 00:06 -to 00:14",
-            "-f", "bestvideo[height<=1080][ext=mp4]/bestvideo[height<=720]",
-            "-o", f"{temp_prefix}.%(ext)s",
-            "--quiet",
-            "--no-warnings",
-            "--no-playlist",
-            "--merge-output-format", "mp4",
-            "--",
-            target,
-        ]
+        def download(start):
+            command = [
+                yt_dlp,
+                "--downloader", "ffmpeg",
+                "--downloader-args", f"ffmpeg_i:-ss {start} -t {CLIP_SECONDS}",
+                "-f", LOOP_FORMATS.get(quality, LOOP_FORMATS["default"]),
+                "-o", f"{temp_prefix}.%(ext)s",
+                "--quiet",
+                "--no-warnings",
+                "--no-playlist",
+                "--merge-output-format", "mp4",
+                "--",
+                target,
+            ]
+            return subprocess.run(command, capture_output=True, text=True, timeout=180)
+
         try:
-            result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+            result = download(CLIP_START)
+            if result.returncode != 0 or not _find_downloaded_file(temp_prefix):
+                result = download(0)  # a short video: take its opening instead
         except FileNotFoundError:
             print("[MediaEngine] yt-dlp not found in PATH", flush=True)
             return
@@ -182,7 +208,7 @@ def _generate_loop(track_id: str, cache_key: str, artist_name: str) -> None:
         _LOOP_JOB_SLOTS.release()
 
 
-def _start_loop_job(track_id: str, cache_key: str, artist_name: str) -> None:
+def _start_loop_job(track_id: str, cache_key: str, artist_name: str, quality: str = "default") -> None:
     if not _LOOP_JOB_SLOTS.acquire(blocking=False):
         return
     with _LOOP_JOBS_LOCK:
@@ -193,7 +219,7 @@ def _start_loop_job(track_id: str, cache_key: str, artist_name: str) -> None:
     try:
         threading.Thread(
             target=_generate_loop,
-            args=(track_id, cache_key, artist_name),
+            args=(track_id, cache_key, artist_name, quality),
             name=f"theatre-loop-{cache_key}",
             daemon=True,
         ).start()
@@ -203,12 +229,13 @@ def _start_loop_job(track_id: str, cache_key: str, artist_name: str) -> None:
         _LOOP_JOB_SLOTS.release()
 
 
-def get_media_backdrop(track_id=None, artist_id=None, title="", artist=""):
+def get_media_backdrop(track_id=None, artist_id=None, title="", artist="", quality="default"):
     """Return media immediately and queue a missing direct-track loop."""
     track_id = str(track_id or "").strip()
     artist_id = str(artist_id or "").strip()
     artist_name = str(artist or "").strip()
-    cache_key = _safe_cache_key(track_id or artist_id)
+    quality = "max" if quality == "max" else "default"
+    cache_key = _loop_key(track_id or artist_id, quality)
     if not cache_key:
         return {"loopUrl": None, "backdropUrl": None}
 
@@ -224,7 +251,7 @@ def get_media_backdrop(track_id=None, artist_id=None, title="", artist=""):
     cached = LOOP_DIR / f"{cache_key}.mp4"
     loop_url = _loop_url(cache_key) if cached.is_file() and cached.stat().st_size > 0 else None
     if loop_url is None:
-        _start_loop_job(track_id, cache_key, artist_name)
+        _start_loop_job(track_id, cache_key, artist_name, quality)
 
     # Track artwork is the most reliable high-resolution image while the loop
     # is being generated. The provider banner is the next-best fallback.
@@ -248,7 +275,8 @@ def media_backdrop():
     artist_id = request.args.get("artistId") or request.args.get("artist_id")
     title = request.args.get("title") or ""
     artist = request.args.get("artistName") or request.args.get("artist_name") or ""
-    return jsonify(get_media_backdrop(track_id, artist_id, title, artist))
+    quality = request.args.get("quality") or "default"
+    return jsonify(get_media_backdrop(track_id, artist_id, title, artist, quality))
 
 
 @media_engine_bp.get("/media/loops/<path:filename>")

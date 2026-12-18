@@ -724,7 +724,7 @@ async function loadStage(track) {
     const response = await fetch(url, withToken());
     if (!response.ok) return;
     const blob = await response.blob();
-    if (!blob.size || blob.size > 9000000) return;
+    if (!blob.size || blob.size > 24000000) return;
     await cachePut('loop:' + id, blob).catch(() => {});
     trimLoops(id);
     if (stageFor === id) playStage(blob);

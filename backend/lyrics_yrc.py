@@ -98,7 +98,7 @@ def parse_yrc(yrc_string):
     return lines
 
 
-def fetch_netease_yrc(clean_title, clean_artist, timeout=3.0):
+def fetch_netease_yrc(clean_title, clean_artist, timeout=3.0, meta=None):
     """Fetch true millisecond lyric spans from NetEase, or return ``None``.
 
     Neither the word timings nor the words themselves are worth anything if they
@@ -141,6 +141,8 @@ def fetch_netease_yrc(clean_title, clean_artist, timeout=3.0):
             continue
         parsed = [line for line in parse_yrc(yrc) if not _CREDIT_RE.match(line.get("text", ""))]
         if parsed:
+            if isinstance(meta, dict) and song.get("dt"):
+                meta["duration"] = round(float(song["dt"]) / 1000.0, 2)
             return parsed
     return None
 
@@ -325,7 +327,7 @@ _MXM_HEADERS = {
 }
 _MXM_LOCK = threading.Lock()
 _MXM_STATE = {"token": None, "blocked_until": 0.0}
-_MXM_CACHE = {}  # (title, artist) -> lines or None
+_MXM_CACHE = {}  # (title, artist, duration) -> (lines or None, source seconds)
 _MXM_CACHE_MAX = 300
 
 
@@ -406,16 +408,23 @@ def parse_richsync(richsync_body):
     return lines
 
 
-def fetch_musixmatch_richsync(clean_title, clean_artist, duration=None, timeout=4.0):
-    """Word-timed lyrics from Musixmatch for this exact song, or ``None``."""
+def fetch_musixmatch_richsync(clean_title, clean_artist, duration=None, timeout=4.0, meta=None):
+    """Word-timed lyrics from Musixmatch for this exact song, or ``None``.
+
+    ``meta`` (a dict), when given, gets the matched recording's length in
+    seconds as ``duration`` so the player can spot a longer upload.
+    """
     title = _text(clean_title)
     artist = _text(clean_artist)
     if not title:
         return None
-    key = (_match_text(title), _match_text(artist))
+    key = (_match_text(title), _match_text(artist), int(float(duration)) if duration else 0)
     with _MXM_LOCK:
-        if key in _MXM_CACHE:
-            return _MXM_CACHE[key]
+        cached = _MXM_CACHE.get(key)
+    if cached is not None:
+        if isinstance(meta, dict) and cached[1]:
+            meta["duration"] = cached[1]
+        return cached[0]
     try:
         params = {"q_track": title, "q_artist": artist}
         if duration:
@@ -423,6 +432,7 @@ def fetch_musixmatch_richsync(clean_title, clean_artist, duration=None, timeout=
         body = _mxm_authed("matcher.track.get", params, timeout)
         track = (body or {}).get("track") if isinstance(body, dict) else None
         lines = None
+        length = None
         if (
             isinstance(track, dict)
             and track.get("has_richsync")
@@ -435,10 +445,13 @@ def fetch_musixmatch_richsync(clean_title, clean_artist, duration=None, timeout=
             rich = _mxm_authed("track.richsync.get", lengths, timeout)
             richsync = (rich or {}).get("richsync") if isinstance(rich, dict) else None
             lines = parse_richsync((richsync or {}).get("richsync_body")) or None
+            length = float(track.get("track_length") or 0) or None
     except Exception:
         return None  # network trouble: don't remember a miss
     with _MXM_LOCK:
         if len(_MXM_CACHE) >= _MXM_CACHE_MAX:
             _MXM_CACHE.pop(next(iter(_MXM_CACHE)))
-        _MXM_CACHE[key] = lines
+        _MXM_CACHE[key] = (lines, length)
+    if isinstance(meta, dict) and length:
+        meta["duration"] = length
     return lines

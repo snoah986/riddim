@@ -143,7 +143,7 @@ export async function loadLyrics(track, signal) {
     if (k && Array.isArray(k.lines) && k.lines.length) {
       const lines = finishLines(k.lines, track.duration);
       if (lines.some((l) => l.words)) {
-        return { mode: 'word', precise: !!k.precise, source: k.source || 'karaoke', lines, plain: '' };
+        return alignToUpload({ mode: 'word', precise: !!k.precise, source: k.source || 'karaoke', lines, plain: '', ...lengths(k) }, track, (q) => get('/api/video-offset', q, { signal, timeout: 20000 }));
       }
     }
   } catch (err) {
@@ -156,11 +156,63 @@ export async function loadLyrics(track, signal) {
   if (l?.instrumental) return { mode: 'instrumental', precise: false, source: '', lines: [], plain: '' };
   if (l?.synced && Array.isArray(l.lines) && l.lines.length) {
     const lines = finishLines(l.lines, track.duration);
-    if (lines.length) return { mode: 'line', precise: !l.estimated, source: l.source || '', lines, plain: l.text || '' };
+    if (lines.length) return alignToUpload({ mode: 'line', precise: !l.estimated, source: l.source || '', lines, plain: l.text || '', ...lengths(l) }, track, (q) => get('/api/video-offset', q, { signal, timeout: 20000 }));
   }
   const plain = String(l?.text || '').trim();
   if (plain) return { mode: 'plain', precise: false, source: l.source || '', lines: [], plain };
   return { mode: 'none', precise: false, source: '', lines: [], plain: '' };
+}
+
+// ---- lining the words up with this upload -------------------------------------
+// Lyrics are timed against the record. A music-video upload is often longer
+// because of an intro, so every word would land early by the intro's length.
+// The backend reports how much longer the upload is (duration_delta); when it
+// is, the theatre-mode intro finder (/api/video-offset) says where the song
+// starts in this upload, and the words move by that much.
+
+/** The record's length and how much longer this upload is, from a lyrics answer. */
+export function lengths(answer) {
+  const delta = Number(answer?.duration_delta);
+  const sourceDuration = Number(answer?.duration);
+  return {
+    delta: Number.isFinite(delta) ? delta : 0,
+    sourceDuration: Number.isFinite(sourceDuration) && sourceDuration > 0 ? sourceDuration : 0,
+  };
+}
+
+/** Move every line, word, syllable and letter by `seconds`. */
+export function shiftLines(lines, seconds) {
+  const move = (o) => { o.start += seconds; if (o.end !== null && o.end !== undefined) o.end += seconds; };
+  for (const line of lines) {
+    move(line);
+    for (const w of line.words || []) {
+      move(w);
+      for (const p of w.parts || []) move(p);
+      for (const c of w.letters || []) move(c);
+    }
+  }
+  return lines;
+}
+
+/**
+ * Shift lyrics to this upload when it's longer than the record they're timed to.
+ * @param {any} data  normalised lyrics with { delta, sourceDuration }
+ * @param {{ videoId?: string, id?: string, title?: string, artist?: string, source?: string }} track
+ * @param {(query: object) => Promise<any>} fetchOffset  GET /api/video-offset
+ */
+export async function alignToUpload(data, track, fetchOffset) {
+  const id = track?.videoId || track?.id;
+  if (!data?.lines?.length || !(data.delta > 2.5) || !data.sourceDuration || !id) return data;
+  if (track.source && track.source !== 'youtube') return data;
+  try {
+    const r = await fetchOffset({ video_id: id, audio_duration: Math.round(data.sourceDuration), title: track.title, artist: track.artist });
+    const offset = Number(r?.intro_offset);
+    // Trust an intro no longer than the extra length (plus a little slack).
+    if (offset > 0.3 && offset <= data.delta + 3) { shiftLines(data.lines, offset); data.shift = offset; }
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
+  }
+  return data;
 }
 
 /** Index of the line being sung at time t (last line that has started), or -1 before the first. */

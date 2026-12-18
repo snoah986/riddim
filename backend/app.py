@@ -112,6 +112,9 @@ REMOTE_PUBLIC_PREFIXES = (
     '/api/party/',
 )
 REMOTE_TOKEN_PATHS = {'/api/remote/state', '/api/remote/command', '/api/remote/commands/ack',
+                      # Where the song starts in a longer upload, so the phone's
+                      # lyrics line up with music-video intros too.
+                      '/api/video-offset',
                       '/api/remote/wait',
                       # A paired phone on the tunnel searches and reads lyrics too.
                       '/api/search', '/api/lyrics', '/api/karaoke-lyrics',
@@ -3260,16 +3263,24 @@ def karaoke_lyrics():
     title, artist = clean_track_meta(request.args.get("title"), request.args.get("artist"))
     duration = request.args.get("duration") or ""
     try:
-        syllables = fetch_netease_yrc(title, artist)
-        if syllables:
-            return jsonify({"source": "netease_yrc", "precise": True, "lines": syllables})
-
         seconds = parse_duration(duration)
-        rich = fetch_musixmatch_richsync(title, artist, seconds)
+        # Every answer carries the matched recording's length and, through
+        # with_media_delta, how much longer this upload is, so the player can
+        # line the words up with a music-video intro.
+        meta = {}
+        syllables = fetch_netease_yrc(title, artist, meta=meta)
+        if syllables:
+            return jsonify(with_media_delta({"source": "netease_yrc", "precise": True, "lines": syllables,
+                                             "duration": meta.get("duration")}, seconds))
+
+        meta = {}
+        rich = fetch_musixmatch_richsync(title, artist, seconds, meta=meta)
         if rich:
-            return jsonify({"source": "musixmatch_richsync", "precise": True, "lines": rich})
+            return jsonify(with_media_delta({"source": "musixmatch_richsync", "precise": True, "lines": rich,
+                                             "duration": meta.get("duration")}, seconds))
 
         raw_lines = []
+        record_seconds = None
         search_title, search_artist = title[:200], artist[:200]
         try:
             for record in rank_lyric_records(
@@ -3278,6 +3289,7 @@ def karaoke_lyrics():
                 if record.get("synced"):
                     raw_lines = parse_lrc(record["synced"])
                     if raw_lines:
+                        record_seconds = record.get("duration")
                         break
         except Exception:
             raw_lines = []
@@ -3291,6 +3303,7 @@ def karaoke_lyrics():
                         if not _LYRIC_CREDIT_RE.match(line["text"])
                     ]
                     if raw_lines:
+                        record_seconds = record.get("duration")
                         break
             except Exception:
                 raw_lines = []
@@ -3308,7 +3321,8 @@ def karaoke_lyrics():
                 except Exception:
                     raw_lines = []
         lines = build_cadence_lines(raw_lines, seconds)
-        return jsonify({"source": "cadence", "precise": False, "lines": lines})
+        return jsonify(with_media_delta({"source": "cadence", "precise": False, "lines": lines,
+                                         "duration": record_seconds}, seconds))
     except Exception:
         return jsonify({"source": "none", "precise": False, "lines": []})
 

@@ -5,7 +5,7 @@
 // Order: saved copy → word timing (/api/karaoke-lyrics, used where the host
 // allows it) → /api/lyrics with the length check → /api/lyrics without it.
 
-import { finishLines } from '../../lib/lyrics.js';
+import { finishLines, lengths, alignToUpload } from '../../lib/lyrics.js';
 import { cacheGet, cachePut } from './storage.js';
 
 function shape(lines, duration, extra = {}) {
@@ -22,10 +22,12 @@ function shape(lines, duration, extra = {}) {
 export async function loadPhoneLyrics(track, seconds, request) {
   const id = track.videoId || track.id;
   // Saved words play offline too.
+  // A longer music-video upload: move the words to where the song starts.
+  const align = (result) => alignToUpload(result, track, (q) => request('/api/video-offset?' + new URLSearchParams(q), { retry: false, timeout: 20000 }));
   const saved = await cacheGet('lyrics:' + id).catch(() => null);
   if (saved && saved.lines && saved.lines.length) {
-    const result = shape(saved.lines, seconds);
-    if (result) return result;
+    const result = shape(saved.lines, seconds, lengths(saved));
+    if (result) return align(result);
   }
 
   const params = new URLSearchParams({ track_id: id, title: track.title || '', artist: track.artist || '', duration: String(seconds || '') });
@@ -35,10 +37,10 @@ export async function loadPhoneLyrics(track, seconds, request) {
   try {
     const karaoke = await request('/api/karaoke-lyrics?' + params, { retry: false, timeout: 12000 });
     const lines = (karaoke && karaoke.lines) || [];
-    const result = shape(lines, seconds, { precise: !!karaoke.precise });
+    const result = shape(lines, seconds, { precise: !!karaoke.precise, ...lengths(karaoke) });
     if (result && result.mode === 'word') {
-      if (karaoke.precise) await cachePut('lyrics:' + id, { lines }).catch(() => {});
-      return result;
+      if (karaoke.precise) await cachePut('lyrics:' + id, { lines, duration: karaoke.duration, duration_delta: karaoke.duration_delta }).catch(() => {});
+      return align(result);
     }
   } catch { /* fall through to line lyrics */ }
 
@@ -52,9 +54,9 @@ export async function loadPhoneLyrics(track, seconds, request) {
     lines = (data && data.lines) || [];
   }
   if (lines.length) {
-    await cachePut('lyrics:' + id, { lines }).catch(() => {});
-    const result = shape(lines, seconds, { precise: !data.estimated });
-    if (result) return result;
+    await cachePut('lyrics:' + id, { lines, duration: data.duration, duration_delta: data.duration_delta }).catch(() => {});
+    const result = shape(lines, seconds, { precise: !data.estimated, ...lengths(data) });
+    if (result) return align(result);
   }
   if (data && data.instrumental) return { mode: 'instrumental', lines: [], plain: '' };
   const plain = String((data && data.text) || '').trim();
