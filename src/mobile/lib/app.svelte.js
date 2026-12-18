@@ -781,28 +781,56 @@ async function audioSource(id) {
 }
 
 // --- search ----------------------------------------------------------------------------
+// The published page's own search routes. A blip (network, rate limit, 5xx)
+// gets one more try before it counts as a failure.
+async function cloudJson(path, tries = 2) {
+  let lastError = null;
+  for (let attempt = 0; attempt < tries; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    try {
+      const response = await fetch(path, { cache: 'no-store', signal: controller.signal });
+      const data = await response.json().catch(() => ({}));
+      if (response.ok) return data;
+      lastError = Error(`Search failed (${response.status})`);
+      if (response.status !== 429 && response.status < 500) break;
+      await sleep(response.status === 429 ? Math.min(5000, (Number(data.retry_after) || 1.5) * 1000) : 700);
+    } catch (error) {
+      lastError = error;
+      await sleep(600);
+    } finally { clearTimeout(timer); }
+  }
+  throw lastError || Error('Search failed');
+}
 async function cloudSearch(query) {
-  const response = await fetch(`/api/yt/search?q=${encodeURIComponent(query)}&limit=30`, { cache: 'no-store' });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Error(data.error || `Search failed (${response.status})`);
-  return data.songs || [];
+  const data = await cloudJson(`/api/yt/search?q=${encodeURIComponent(query)}&limit=30`);
+  return data.songs || data.results || [];
 }
 async function cloudSoundCloudSearch(query) {
-  const response = await fetch(`/api/sc/search?q=${encodeURIComponent(query)}&limit=30`, { cache: 'no-store' });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Error('SoundCloud unavailable');
-  return data.songs || [];
+  const data = await cloudJson(`/api/sc/search?q=${encodeURIComponent(query)}&limit=30`);
+  return data.songs || data.results || [];
 }
-async function soundCloudSearch(query) {
-  if (useCloud()) return await cloudSoundCloudSearch(query);
-  const data = await request('/api/soundcloud/search?q=' + encodeURIComponent(query) + '&limit=30');
+async function desktopSearch(query, source) {
+  if (source === 'soundcloud') {
+    const data = await request('/api/soundcloud/search?q=' + encodeURIComponent(query) + '&limit=30', { timeout: 25000 });
+    return (data.songs || data.results || []).map((item) => ({ ...item, source: 'soundcloud' }));
+  }
+  // Songs only: the phone shows no albums or artists, and one category is
+  // several times faster than four, which matters over the tunnel.
+  const data = await request('/api/search?filter=songs&q=' + encodeURIComponent(query), { timeout: 25000 });
   return data.songs || data.results || [];
 }
 export async function searchSongs(query, source = S.searchSource) {
-  if (source === 'soundcloud') return await soundCloudSearch(query);
-  if (useCloud()) return await cloudSearch(query);
-  const data = await request('/api/search?q=' + encodeURIComponent(query));
-  return data.songs || data.results || [];
+  const cloud = source === 'soundcloud' ? cloudSoundCloudSearch : cloudSearch;
+  if (useCloud()) return await cloud(query);
+  try {
+    return await desktopSearch(query, source);
+  } catch (error) {
+    // On the published page, the computer can be asleep or its tunnel can
+    // be moving: the page's own search still answers.
+    if (S.registry && !/locked/i.test(String(error && error.message))) return await cloud(query);
+    throw error;
+  }
 }
 export function setSearchSource(next) {
   S.searchSource = next === 'soundcloud' ? 'soundcloud' : 'youtube';

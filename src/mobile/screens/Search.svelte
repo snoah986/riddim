@@ -26,10 +26,12 @@
   {#if Q.status === 'loading'}
     <Skeleton rows={7} />
   {:else if Q.status === 'error'}
-    <p class="empty">{#if Q.source === 'soundcloud'}SoundCloud unavailable.<br />Switch back to YouTube and try again.{:else}Search failed.<br />Check the connection and try again.{/if}</p>
+    <p class="empty">Neither YouTube nor SoundCloud is answering.<br />Check the connection and try again.</p>
+    <button class="retry" onclick={() => runSearch(Q.query)}>Try again</button>
   {:else if Q.status === 'done' && !Q.results.length}
     <p class="empty">No songs found on {Q.source === 'soundcloud' ? 'SoundCloud' : 'YouTube'}.</p>
   {:else if Q.status === 'done'}
+    {#if Q.note}<p class="note">{Q.note}</p>{/if}
     {#each Q.results as item (item.videoId || item.id)}
       <TrackRow {item} list={Q.results} download saved={Q.saved.includes(item.videoId || item.id)} />
     {/each}
@@ -39,6 +41,8 @@
 </div>
 
 <style>
+  .note { margin: 4px 2px 10px; color: var(--text-2); font-size: 13.5px; }
+  .retry { display: block; margin: 0 auto; height: 40px; padding: 0 20px; border-radius: var(--r-pill); background: rgb(255 255 255 / 0.1); color: var(--text-1); font-weight: 650; }
   .body { flex: 1; min-height: 0; padding: 4px var(--m-pad) 24px; display: block; }
   .field { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 6px 0 16px; margin: 12px 0 8px; border-radius: var(--r-pill); color: var(--text-3); }
   .field input { flex: 1; min-width: 0; height: 100%; background: none; border: 0; outline: 0; color: var(--text-1); font: inherit; font-size: 16px; }

@@ -64,6 +64,7 @@ export function toTrack(item) {
     thumbnail: item.thumbnail || item.artwork || null,
     duration: toSeconds(item.duration),
     source: item.source || 'youtube',
+    ...(item.stream ? { stream: item.stream } : {}),
   };
 }
 

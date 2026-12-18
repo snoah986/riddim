@@ -27,7 +27,25 @@ export class ApiError extends Error {
   }
 }
 
-async function request(method, path, { body, query, signal, timeout = 20000 } = {}) {
+async function request(method, path, opts = {}) {
+  // Reads get one more try after a rate limit (honouring retry_after) or an
+  // answer the backend marks retryable (a provider hiccup), so a single blip
+  // never shows up as "search is broken".
+  try {
+    return await requestOnce(method, path, opts);
+  } catch (err) {
+    const retryable = err instanceof ApiError && (err.status === 429 || (err.status >= 502 && err.body?.retryable));
+    if (method !== 'GET' || opts.retry === false || !retryable || opts.signal?.aborted) throw err;
+    const wait = err.status === 429 ? Math.min(6000, Math.max(700, (Number(err.body?.retry_after) || 1.5) * 1000)) : 900;
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(resolve, wait);
+      opts.signal?.addEventListener('abort', () => { clearTimeout(timer); reject(opts.signal.reason); }, { once: true });
+    });
+    return await requestOnce(method, path, opts);
+  }
+}
+
+async function requestOnce(method, path, { body, query, signal, timeout = 20000 } = {}) {
   const url = new URL(apiUrl(path), window.location.href);
   if (query) for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, v);
   const ctl = new AbortController();
@@ -81,8 +99,8 @@ export const api = {
   chromeCancel: () => post('/api/auth/chrome/cancel'),
   logout: () => post('/api/auth/logout'),
 
-  search: (q, filter, signal) => get('/api/search', { q, filter }, { signal }),
-  soundcloudSearch: (q, signal) => get('/api/soundcloud/search', { q }, { signal }),
+  search: (q, filter, signal) => get('/api/search', { q, filter }, { signal, timeout: 25000 }),
+  soundcloudSearch: (q, signal) => get('/api/soundcloud/search', { q }, { signal, timeout: 25000 }),
 
   stream: (id, signal) => get(`/api/stream/${encodeURIComponent(id)}`, null, { signal, timeout: 45000 }),
   rate: (videoId, rating) => post('/api/track/rate', { video_id: videoId, rating }),

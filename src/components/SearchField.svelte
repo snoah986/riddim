@@ -1,6 +1,6 @@
 <script>
   import Icon from './Icon.svelte';
-  import { search, setQuery, remember, forget, clearRecent } from '../lib/stores/search.svelte.js';
+  import { search, setQuery, remember, forget, clearRecent, toggleSource } from '../lib/stores/search.svelte.js';
   import { ui, go } from '../lib/stores/ui.svelte.js';
   import { playTrack } from '../lib/stores/player.svelte.js';
   import { art } from '../lib/format.js';
@@ -50,7 +50,7 @@
     type="text"
     spellcheck="false"
     autocomplete="off"
-    placeholder="Search songs, artists, albums"
+    placeholder={search.source === 'soundcloud' ? 'Search SoundCloud' : 'Search songs, artists, albums'}
     value={search.query}
     oninput={onInput}
     onkeydown={onKey}
@@ -66,6 +66,13 @@
   {:else}
     <kbd>Ctrl K</kbd>
   {/if}
+  <button class="src" class:sc={search.source === 'soundcloud'}
+          title={search.source === 'soundcloud' ? 'Searching SoundCloud. Click for YouTube.' : 'Searching YouTube. Click for SoundCloud.'}
+          aria-label={search.source === 'soundcloud' ? 'Search YouTube instead' : 'Search SoundCloud instead'}
+          onmousedown={(e) => e.preventDefault()}
+          onclick={() => { toggleSource(); if (search.query.trim() && ui.route.name !== 'search') go('search'); }}>
+    {search.source === 'soundcloud' ? 'SoundCloud' : 'YouTube'}
+  </button>
 
   {#if open}
     <div class="dropdown glass" id="search-dropdown" role="listbox">
@@ -122,6 +129,14 @@
     margin-right: var(--s1);
   }
   .clear { width: 28px; height: 28px; }
+  .src {
+    flex: none; height: 28px; padding: 0 var(--s3); border-radius: var(--r-pill);
+    font: 650 12px var(--font); color: var(--text-2);
+    background: rgb(255 255 255 / 0.08); border: 1px solid var(--glass-line);
+    transition: background var(--t-fast), color var(--t-fast);
+  }
+  .src:hover { background: rgb(255 255 255 / 0.14); color: var(--text-1); }
+  .src.sc { background: #ff5500; border-color: transparent; color: #fff; }
 
   .dropdown {
     position: absolute; top: calc(100% + 8px); left: 0; right: 0;
