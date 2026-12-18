@@ -3,11 +3,19 @@
 export const LAYOUTS = ['lyrics', 'cinematic', 'cover'];
 const saved = (() => { try { return localStorage.getItem('riddim.np.layout'); } catch { return null; } })();
 
+const savedQueue = (() => { try { return localStorage.getItem('riddim.np.theatreQueue'); } catch { return null; } })();
+
 export const np = $state({
   open: false,
   theatre: false,
   layout: LAYOUTS.includes(saved) ? saved : 'lyrics',
+  theatreQueue: savedQueue !== '0',   // the queue shows beside the video in Theatre
 });
+
+export function toggleTheatreQueue() {
+  np.theatreQueue = !np.theatreQueue;
+  try { localStorage.setItem('riddim.np.theatreQueue', np.theatreQueue ? '1' : '0'); } catch { /* private mode */ }
+}
 
 export function openNowPlaying({ theatre = false } = {}) { np.open = true; np.theatre = theatre; }
 export function closeNowPlaying() { np.open = false; np.theatre = false; exitFullscreen(); }

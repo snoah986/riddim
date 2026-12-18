@@ -17,7 +17,7 @@ export const shortcutGroups = [
   {
     title: 'Views',
     keys: [
-      ['Q', 'Queue'],
+      ['Q', 'Queue (beside the video in Theatre)'],
       ['Y', 'Lyrics'],
       ['F', 'Now Playing'],
       ['T', 'Theatre'],

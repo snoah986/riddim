@@ -7,6 +7,7 @@
   import LyricsPanel from './LyricsPanel.svelte';
   import Theatre from './Theatre.svelte';
   import BackdropVideo from './BackdropVideo.svelte';
+  import QueueList from './QueueList.svelte';
   import {
     player, current, togglePlay, next, previous, toggleShuffle, cycleRepeat, toggleLike,
   } from '../lib/stores/player.svelte.js';
@@ -14,7 +15,7 @@
   import { trackMenu } from '../lib/menus.js';
   import { art } from '../lib/format.js';
   import {
-    np, closeNowPlaying, toggleTheatre, cycleLayout, toggleFullscreen, fullscreen, exitFullscreen,
+    np, closeNowPlaying, toggleTheatre, cycleLayout, toggleFullscreen, fullscreen, exitFullscreen, toggleTheatreQueue,
   } from '../lib/stores/nowplaying.svelte.js';
 
   const track = $derived(current());
@@ -92,6 +93,12 @@
     {#if !np.theatre}
       <button class="chip" onclick={cycleLayout} title="Change layout (V)">{layoutName[np.layout]}</button>
     {/if}
+    {#if np.theatre}
+      <button class="chip" class:on={np.theatreQueue} onclick={toggleTheatreQueue} aria-pressed={np.theatreQueue} title="Queue (Q)">
+        <Icon name="queue" size={15} />
+        Queue
+      </button>
+    {/if}
     <button class="chip" class:on={np.theatre} onclick={toggleTheatre} aria-pressed={np.theatre} title="Theatre (T)">
       <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3" /><path d="M10 9.5v5l4.5-2.5z" fill="currentColor" /></svg>
       Theatre
@@ -131,6 +138,13 @@
         <p class="ellipsis">{track.artist}</p>
       </section>
     {/if}
+  {/if}
+
+  <!-- Theatre: the queue stays in view beside the video. -->
+  {#if np.theatre && track && np.theatreQueue}
+    <aside class="tqueue glass scroll" aria-label="Queue">
+      <QueueList showNow={false} limit={30} />
+    </aside>
   {/if}
 
   <!-- Controls -->
@@ -278,6 +292,19 @@
   .np.idle header, .np.idle footer { opacity: 0; pointer-events: none; }
   .np.idle footer { transform: translateY(12px); }
 
+  .tqueue {
+    position: absolute; z-index: 4; right: var(--s5); top: 68px; bottom: 150px;
+    width: clamp(280px, 22vw, 420px);
+    padding: 0 var(--s2) var(--s3);
+    border-radius: 24px;
+    background-color: rgb(10 10 12 / 0.5);
+    overflow-y: auto;
+    animation: fade 400ms var(--ease-out);
+    transition: opacity 500ms var(--ease-out);
+  }
+  /* Stays visible when the controls hide, just a little quieter. */
+  .np.idle .tqueue { opacity: 0.72; }
+  .np.idle .tqueue:hover { opacity: 1; }
   .empty { flex: 1; display: grid; place-items: center; color: var(--text-3); position: relative; z-index: 2; }
 
   @media (max-width: 900px) {
@@ -287,6 +314,7 @@
     .meta h1 { font-size: 24px; }
     footer.corner { flex-direction: column; align-items: stretch; }
     .corner .controls, .mini { width: 100%; max-width: none; }
+    .tqueue { top: 64px; bottom: auto; max-height: 36vh; left: var(--s4); right: var(--s4); width: auto; }
   }
   @media (prefers-reduced-motion: reduce) { .np { animation: none; } }
 </style>

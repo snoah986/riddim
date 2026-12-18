@@ -9,6 +9,12 @@
 //   equal-power ramp, so the join has no silence and no click.
 // * Crossfade: the same handover, started `crossfade` seconds early with an
 //   equal-power curve across the whole overlap.
+// * DJ mix: with a plan from djplan.js (beat grids of both songs), the next
+//   song starts silently a moment before the mix point, a phase lock keeps its
+//   beats on the outgoing grid (tiny playback-rate nudges, pitch preserved),
+//   it fades in on a bar line with its bass held back, the bass swaps halfway,
+//   the old song fades out, and the tempo glides back to normal. Without a
+//   plan it behaves like crossfade.
 // * The graph is unity gain end to end: nothing is resampled, compressed or
 //   coloured. EQ and levelling are wired in only while switched on.
 // * The analyser is read only by the beat pulse; it never alters the signal.
@@ -17,8 +23,12 @@
 // handover check keeps running when the window is hidden or in the tray. The
 // `ended` event is the safety net if a handover could not be prepared.
 
+import { expectedIncoming, phaseCorrection, mixVolumes } from './djplan.js';
+
 const GAPLESS_LEAD = 0.03;     // seconds of overlap for a gapless join
 const TICK_MS = 15;
+const DJ_PREROLL = 1.2;        // seconds the next song runs silently to lock on
+const BASS_CUT = -26;          // dB on the low shelf while a song's bass is held back
 
 function equalPower(steps, fadeIn) {
   const curve = new Float32Array(steps);
@@ -34,7 +44,7 @@ function makeDeck() {
   el.crossOrigin = 'anonymous';
   el.preload = 'auto';
   el.autoplay = false;
-  return { el, source: null, gain: null, token: null, ready: false };
+  return { el, source: null, bass: null, gain: null, token: null, ready: false };
 }
 
 export class AudioEngine extends EventTarget {
@@ -45,7 +55,10 @@ export class AudioEngine extends EventTarget {
     this.analyser = null;
     this.decks = [makeDeck(), makeDeck()];
     this.active = 0;
-    this.mode = 'gapless';       // 'gapless' | 'crossfade'
+    this.mode = 'gapless';       // 'gapless' | 'crossfade' | 'dj'
+    this.plan = null;            // DJ plan for current -> idle, keyed by the idle token
+    this.dj = null;              // a DJ mix in progress
+    this._pendingPreload = null;
     this.crossfade = 6;          // seconds
     this.volume = 0.8;
     this.muted = false;
@@ -78,9 +91,14 @@ export class AudioEngine extends EventTarget {
     this.analyser.connect(this.ctx.destination);
     for (const [i, deck] of this.decks.entries()) {
       deck.source = this.ctx.createMediaElementSource(deck.el);
+      // A low shelf at 0 dB is transparent; the DJ mix lowers it to hold bass back.
+      deck.bass = this.ctx.createBiquadFilter();
+      deck.bass.type = 'lowshelf';
+      deck.bass.frequency.value = 180;
+      deck.bass.gain.value = 0;
       deck.gain = this.ctx.createGain();
       deck.gain.gain.value = i === this.active ? 1 : 0;
-      deck.source.connect(deck.gain).connect(this.bus);
+      deck.source.connect(deck.bass).connect(deck.gain).connect(this.bus);
     }
     this._rewire();
     this._applyVolume();
@@ -169,12 +187,22 @@ export class AudioEngine extends EventTarget {
   setMuted(m) { this.muted = !!m; this._applyVolume(); }
   setMode(mode, seconds) { this.mode = mode; if (seconds != null) this.crossfade = Math.min(12, Math.max(0, seconds)); }
 
+  /** DJ plan for the handover to the preloaded song with this token. */
+  setPlan(token, plan) {
+    if (this.dj) return;
+    this.plan = token && plan ? { ...plan, token } : null;
+  }
+
   /** Load and (optionally) play a URL on the active deck, cancelling any handover. */
   async load(url, { token, autoplay = true, startAt = 0 } = {}) {
     this._ensureGraph();
     this._cancelHandover();
+    this._pendingPreload = null;
+    this.plan = null;
+    clearInterval(this._glide);
     this._clearDeck(this.idle);
     const deck = this.current;
+    deck.el.playbackRate = this.rate;
     deck.token = token;
     deck.ready = false;
     if (deck.gain) { deck.gain.gain.cancelScheduledValues(this.ctx.currentTime); deck.gain.gain.value = 1; }
@@ -186,8 +214,11 @@ export class AudioEngine extends EventTarget {
 
   /** Prepare the next song on the idle deck so the join can be seamless. */
   preload(url, token) {
+    // The idle deck is still the outgoing song during a mix: wait for it.
+    if (this.dj || this.handingOver) { this._pendingPreload = { url, token }; return; }
     const deck = this.idle;
     if (deck.token === token && deck.el.getAttribute('src')) return;
+    this.plan = null;
     this._clearDeck(deck);
     deck.token = token;
     deck.ready = false;
@@ -195,7 +226,12 @@ export class AudioEngine extends EventTarget {
     deck.el.load();
   }
 
-  clearPreload() { this._clearDeck(this.idle); }
+  clearPreload() {
+    this._pendingPreload = null;
+    if (this.dj || this.handingOver) return;
+    this.plan = null;
+    this._clearDeck(this.idle);
+  }
 
   get preloadedToken() { return this.idle.el.getAttribute('src') ? this.idle.token : null; }
 
@@ -205,7 +241,11 @@ export class AudioEngine extends EventTarget {
     this._startTicking();
   }
 
-  pause() { this.el.pause(); }
+  pause() {
+    // Pausing mid-mix lands on the new song alone, so nothing plays on.
+    if (this.handingOver) this._cancelHandover();
+    this.el.pause();
+  }
 
   seek(seconds) {
     const el = this.el;
@@ -227,6 +267,8 @@ export class AudioEngine extends EventTarget {
     deck.el.load();
     deck.token = null;
     deck.ready = false;
+    deck.el.playbackRate = this.rate;
+    if (deck.bass) deck.bass.gain.value = 0;
     if (deck.gain && deck !== this.current) {
       deck.gain.gain.cancelScheduledValues(this.ctx.currentTime);
       deck.gain.gain.value = 0;
@@ -235,8 +277,10 @@ export class AudioEngine extends EventTarget {
 
   _cancelHandover() {
     if (!this.handingOver) return;
-    this.handingOver = false;
+    if (this.dj) { this._abortDj(); return; }
     clearTimeout(this._handoverDone);
+    if (this._handoverFinish) this._handoverFinish();
+    this.handingOver = false;
   }
 
   _startTicking() {
@@ -245,13 +289,21 @@ export class AudioEngine extends EventTarget {
   }
 
   _check() {
+    if (this.dj) { this._djTick(); return; }
     const cur = this.current;
     if (this.handingOver || cur.el.paused) return;
     const next = this.idle;
     if (!next.el.getAttribute('src') || !next.ready) return;
     const remaining = cur.el.duration - cur.el.currentTime;
     if (!Number.isFinite(remaining)) return;
-    const fade = this.mode === 'crossfade' ? Math.min(this.crossfade, cur.el.duration / 3) : 0;
+    let plan = this.mode === 'dj' && this.plan && this.plan.token === next.token ? this.plan : null;
+    // A plan that arrived after its mix point is no use: crossfade instead.
+    if (plan && cur.el.currentTime >= plan.outStart + plan.mixLen * 0.5) plan = null;
+    if (plan && remaining > 0.5) {
+      if (cur.el.currentTime >= plan.outStart - DJ_PREROLL * this.rate) this._djBegin(plan);
+      return;
+    }
+    const fade = this.mode === 'crossfade' || this.mode === 'dj' ? Math.min(this.crossfade, cur.el.duration / 3) : 0;
     const lead = fade > 0 ? fade : GAPLESS_LEAD;
     if (remaining <= lead + TICK_MS / 1000) this._handover(fade > 0 ? remaining : GAPLESS_LEAD);
   }
@@ -271,13 +323,133 @@ export class AudioEngine extends EventTarget {
     this._play(to.el);
     this.active = 1 - this.active;
     this.dispatchEvent(new CustomEvent('advance', { detail: { token: to.token, crossfade: overlap > GAPLESS_LEAD * 2 } }));
-    this._handoverDone = setTimeout(() => {
+    this._handoverFinish = () => {
+      this._handoverFinish = null;
       this.handingOver = false;
       from.el.pause();
       this._clearDeck(from);
+      to.gain.gain.cancelScheduledValues(this.ctx.currentTime);
       to.gain.gain.value = 1;
       this.dispatchEvent(new CustomEvent('state', { detail: { playing: !to.el.paused } }));
-    }, dur * 1000 + 60);
+      this._applyPendingPreload();
+    };
+    this._handoverDone = setTimeout(() => this._handoverFinish && this._handoverFinish(), dur * 1000 + 60);
+  }
+
+  _applyPendingPreload() {
+    const p = this._pendingPreload;
+    this._pendingPreload = null;
+    if (p) this.preload(p.url, p.token);
+  }
+
+  // ---- DJ mix -----------------------------------------------------------------
+  _djBegin(plan) {
+    const from = this.current, to = this.idle;
+    this.handingOver = true;
+    this.plan = null;
+    const t = this.ctx.currentTime;
+    const baseRate = this.rate * plan.rate;
+    to.gain.gain.cancelScheduledValues(t);
+    to.gain.gain.value = 0;
+    to.bass.gain.cancelScheduledValues(t);
+    to.bass.gain.value = plan.kind === 'beatmatch' ? BASS_CUT : 0;
+    from.bass.gain.cancelScheduledValues(t);
+    to.el.preservesPitch = true;
+    to.el.playbackRate = baseRate;
+    this.dj = { plan, from, to, baseRate, playing: false, started: false, swapped: false };
+    this._djTick();
+  }
+
+  _djTick() {
+    const dj = this.dj;
+    const { plan, from, to } = dj;
+    if (from.el.paused && !dj.started) return;
+    const outT = from.el.currentTime;
+    const want = expectedIncoming(plan, outT);
+    if (!dj.playing) {
+      // Start the next song so it reaches its first downbeat with ours.
+      if (want < -0.02) return;
+      to.el.currentTime = Math.max(0, want);
+      dj.playing = true;
+      this._play(to.el);
+      return;
+    }
+    const progress = (outT - plan.outStart) / plan.mixLen;
+    // Phase lock: seek while still silent, then steer with tiny rate nudges.
+    if (!to.el.seeking && !to.el.paused) {
+      const err = to.el.currentTime - want;
+      if (Math.abs(err) > (progress < 0.15 ? 0.06 : 0.3)) to.el.currentTime = want + 0.02;
+      else to.el.playbackRate = dj.baseRate * phaseCorrection(err);
+    }
+    if (!dj.started) {
+      if (progress < 0) return;
+      dj.started = true;
+      this.active = this.decks.indexOf(to);
+      this.dispatchEvent(new CustomEvent('advance', { detail: { token: to.token, crossfade: true, dj: plan.kind } }));
+    }
+    const now = this.ctx.currentTime;
+    const v = mixVolumes(plan.kind, progress);
+    from.gain.gain.setTargetAtTime(v.out, now, 0.02);
+    to.gain.gain.setTargetAtTime(v.in, now, 0.02);
+    if (plan.kind === 'beatmatch' && !dj.swapped && progress >= 0.5) {
+      dj.swapped = true;
+      const beat = (plan.beat || 0.5) / this.rate;
+      to.bass.gain.setValueAtTime(to.bass.gain.value, now);
+      to.bass.gain.linearRampToValueAtTime(0, now + beat);
+      from.bass.gain.setValueAtTime(from.bass.gain.value, now);
+      from.bass.gain.linearRampToValueAtTime(BASS_CUT, now + beat);
+    }
+    if (progress >= 1 || from.el.ended || from.el.paused) this._djFinish();
+  }
+
+  _djFinish() {
+    const dj = this.dj;
+    if (!dj) return;
+    this.dj = null;
+    this.handingOver = false;
+    const { from, to } = dj;
+    if (!dj.started) { this.active = this.decks.indexOf(to); }
+    from.el.pause();
+    this._clearDeck(from);
+    const now = this.ctx.currentTime;
+    to.gain.gain.cancelScheduledValues(now);
+    to.gain.gain.setTargetAtTime(1, now, 0.02);
+    to.bass.gain.cancelScheduledValues(now);
+    to.bass.gain.value = 0;
+    this._glideRate(to);
+    this.dispatchEvent(new CustomEvent('state', { detail: { playing: !to.el.paused } }));
+    this._applyPendingPreload();
+  }
+
+  _abortDj() {
+    const dj = this.dj;
+    if (dj.started) { this._djFinish(); return; }
+    // Still in the silent run-in: put the next song back, ready for later.
+    this.dj = null;
+    this.handingOver = false;
+    const { to } = dj;
+    to.el.pause();
+    to.gain.gain.cancelScheduledValues(this.ctx.currentTime);
+    to.gain.gain.value = 0;
+    to.bass.gain.value = 0;
+    to.el.playbackRate = this.rate;
+    try { to.el.currentTime = 0; } catch { /* not seekable yet */ }
+    this._applyPendingPreload();
+  }
+
+  // Ease a beat-matched song back to its own tempo over ~8 seconds.
+  _glideRate(deck) {
+    clearInterval(this._glide);
+    const target = this.rate;
+    const startRate = deck.el.playbackRate;
+    if (Math.abs(startRate - target) < 0.002) { deck.el.playbackRate = target; return; }
+    const steps = 80;
+    let i = 0;
+    this._glide = setInterval(() => {
+      i++;
+      if (this.current !== deck || i >= steps) { if (this.current === deck) deck.el.playbackRate = this.rate; clearInterval(this._glide); return; }
+      deck.el.playbackRate = startRate + (target - startRate) * (i / steps);
+    }, 100);
   }
 
   /** 0..1 low-frequency energy for the beat pulse. Never touches the audio. */

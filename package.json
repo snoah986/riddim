@@ -9,6 +9,7 @@
     "build:mobile": "vite build --config vite.mobile.config.js",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./jsconfig.json",
+    "test:js": "node --test tests/js/*.test.js",
     "tauri": "tauri"
   },
   "devDependencies": {

@@ -1,7 +1,7 @@
 <script>
   // Compact glass Sound sheet: transition, levelling, autoplay, smart shuffle,
   // speed, sleep timer and a 10-band EQ, all on one sheet without scrolling.
-  import { player, setTransition } from '../lib/stores/player.svelte.js';
+  import { player, setTransition, setDjRadio } from '../lib/stores/player.svelte.js';
   import {
     sound, EQ_BANDS, EQ_PRESETS, SLEEP_OPTIONS,
     setEqOn, setPreset, setBand, setLevelling, setRate, setAutoplay, setSmartShuffle, setSleep, cancelSleep,
@@ -31,11 +31,12 @@
       <div class="seg">
         <button class:sel={player.transition === 'gapless'} onclick={() => setTransition('gapless')}>Gapless</button>
         <button class:sel={player.transition === 'crossfade'} onclick={() => setTransition('crossfade')}>Crossfade</button>
+        <button class:sel={player.transition === 'dj'} onclick={() => setTransition('dj')} title="Beat-matched mixes on the bar, like a DJ">DJ mix</button>
       </div>
-      <label class="slide" class:dim={player.transition !== 'crossfade'}>
+      <label class="slide" class:dim={player.transition === 'gapless' && !player.radio}>
         <input type="range" min="1" max="12" step="1" value={player.crossfadeSeconds}
-               disabled={player.transition !== 'crossfade'}
-               oninput={(e) => setTransition('crossfade', Number(e.currentTarget.value))} aria-label="Crossfade length" />
+               disabled={player.transition === 'gapless' && !player.radio}
+               oninput={(e) => setTransition(player.transition, Number(e.currentTarget.value))} aria-label="Mix length" />
         <span class="tnum">{player.crossfadeSeconds}s</span>
       </label>
     </div>
@@ -55,6 +56,7 @@
   <section class="toggles three">
     {@render toggle('Autoplay', sound.autoplay, setAutoplay, 'Keep playing similar songs when the queue ends')}
     {@render toggle('Smart shuffle', sound.smartShuffle, setSmartShuffle, 'Mix suggestions into shuffle')}
+    {@render toggle('DJ on radio', player.djRadio, setDjRadio, 'Radio stations always mix songs like a DJ')}
   </section>
 
   <section>

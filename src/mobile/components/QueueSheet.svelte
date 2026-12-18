@@ -3,7 +3,7 @@
   // Drag the grip to move a song, tap ✕ to drop it, tap a row to play it.
   import Icon from '../../components/Icon.svelte';
   import Cover from './Cover.svelte';
-  import { S, editQueue, playQueueItem, suppressClicks } from '../lib/app.svelte.js';
+  import { S, editQueue, playQueueItem, suppressClicks, stopRadio } from '../lib/app.svelte.js';
 
   const items = $derived(S.local ? S.localQueue : (S.rs.queue || []));
   const playingId = $derived(String((S.local || S.rs.current_track || {}).videoId || (S.local || S.rs.current_track || {}).id || ''));
@@ -46,6 +46,9 @@
   <section class="sheet queue" aria-label="Up next">
     <div class="handle"></div>
     <div class="head"><h2>Up next</h2><button class="done" onclick={() => { S.drawer = null; }}>Done</button></div>
+    {#if S.local && S.radio}
+      <div class="radio"><Icon name="radio" size={17} /><span class="grow ellipsis">Radio · {S.radio.title || 'Station'}</span><button class="stop" onclick={stopRadio}>Stop</button></div>
+    {/if}
     <div class="m-scroll list">
       {#each items as item, index (String(item.videoId || item.id) + ':' + index)}
         {@const id = String(item.videoId || item.id || '')}
@@ -66,6 +69,9 @@
 {/if}
 
 <style>
+  .radio { display: flex; align-items: center; gap: 10px; margin: 0 16px 8px; padding: 10px 14px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 18%, transparent); font-size: 14px; font-weight: 650; }
+  .radio .grow { flex: 1; min-width: 0; }
+  .radio .stop { font-weight: 700; opacity: 0.8; padding: 4px 6px; }
   .queue { z-index: 61; max-height: 78svh; display: flex; flex-direction: column; }
   .head { display: flex; align-items: center; justify-content: space-between; padding: 0 8px 6px 14px; }
   h2 { font-size: 20px; font-weight: 700; font-variation-settings: var(--display); }

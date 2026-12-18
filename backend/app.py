@@ -134,7 +134,8 @@ REMOTE_TOKEN_PREFIXES = ('/api/proxy/', '/api/stream-cache/', '/api/tracks/',
                          '/api/media/', '/media/',
                          # A paired phone can play the SoundCloud source too.
                          '/api/soundcloud/',
-                         # Song radios and artist blends (/api/mix/<id>, /api/mix/compile).
+                         # Song radios, artist blends and smart radio on the phone
+                         # (/api/mix/<id>, /api/mix/compile).
                          '/api/mix/')
 
 # A phone on mobile data waits on the tunnel for every library read. Keep the
