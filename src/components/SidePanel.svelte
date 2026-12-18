@@ -26,11 +26,18 @@
 
 <aside class="panel glass" aria-label="Side panel">
   <header>
-    <div class="tabs" role="tablist">
-      {#each tabs as tab (tab.id)}
-        <button role="tab" aria-selected={ui.panelTab === tab.id} class:sel={ui.panelTab === tab.id} onclick={() => (ui.panelTab = tab.id)}>{tab.label}</button>
-      {/each}
-    </div>
+    {#if ui.windowWidth < 900}
+      <!-- Spec §18: in a narrow window the tabs fold into a dropdown. -->
+      <select class="tabselect" value={ui.panelTab} onchange={(e) => (ui.panelTab = e.currentTarget.value)} aria-label="Panel">
+        {#each tabs as tab (tab.id)}<option value={tab.id}>{tab.label}</option>{/each}
+      </select>
+    {:else}
+      <div class="tabs" role="tablist">
+        {#each tabs as tab (tab.id)}
+          <button role="tab" aria-selected={ui.panelTab === tab.id} class:sel={ui.panelTab === tab.id} onclick={() => (ui.panelTab = tab.id)}>{tab.label}</button>
+        {/each}
+      </div>
+    {/if}
     <button class="icon-btn" onclick={() => togglePanel()} aria-label="Close panel"><Icon name="close" size={16} /></button>
   </header>
 
@@ -90,6 +97,12 @@
   header { display: flex; align-items: center; gap: var(--s2); padding: var(--s3) var(--s3) var(--s2); }
   .tabs { flex: 1; display: flex; gap: 2px; padding: 3px; background: rgb(255 255 255 / 0.06); border-radius: var(--r-pill); }
   .tabs button { flex: 1; height: 32px; border-radius: var(--r-pill); font-size: 12.5px; font-weight: 600; color: var(--text-2); white-space: nowrap; transition: background var(--t-fast), color var(--t-fast); }
+  .tabselect {
+    flex: 1; height: 36px; padding: 0 var(--s4); border-radius: var(--r-pill);
+    font: inherit; font-size: 13px; font-weight: 600; color: var(--text-1);
+    background: rgb(255 255 255 / 0.08); border: 1px solid var(--glass-line);
+    color-scheme: dark;
+  }
   .tabs button.sel { background: rgb(255 255 255 / 0.14); color: var(--text-1); }
   .body { flex: 1; padding: 0 var(--s2) var(--s4); }
   h4 { margin: var(--s4) var(--s3) var(--s2); font-size: var(--fs-caption); text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-3); }

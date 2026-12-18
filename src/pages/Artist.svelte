@@ -229,7 +229,7 @@
   .empty p { margin: 0; max-width: 46ch; }
   .err-actions { display: flex; gap: var(--s3); }
 
-  @media (max-width: 1100px) {
+  @media (max-width: 1280px) {
     .c-album { display: none; }
   }
 </style>

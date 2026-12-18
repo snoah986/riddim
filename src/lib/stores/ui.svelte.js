@@ -7,6 +7,7 @@ export const ui = $state({
   panelTab: 'queue',
   windowWidth: typeof window !== 'undefined' ? window.innerWidth : 1600,
   searchQuery: '',
+  shortcutsOpen: false,     // the `?` sheet
 });
 
 const back = [];

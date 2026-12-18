@@ -49,7 +49,7 @@
   });
 </script>
 
-<section class="shelf">
+<section class="shelf cols">
   {#if title}
     <header>
       <h2 class="display">{title}</h2>
@@ -88,6 +88,7 @@
 <style>
   .shelf { display: grid; gap: var(--s3); min-width: 0; }
   header { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); min-height: 34px; }
+  :global([data-density='compact']) h2 { font-size: 18px; }
   h2 { margin: 0; font-size: 21px; font-weight: 650; letter-spacing: -0.02em; }
   .arrows { display: flex; gap: var(--s1); transition: opacity var(--t-fast); }
   .arrows.hidden { opacity: 0; pointer-events: none; }
@@ -110,18 +111,21 @@
     overscroll-behavior-x: contain;
   }
   .track::-webkit-scrollbar { display: none; }
+  /* Card width comes from the shelf's own width (see .cols in global.css):
+     exactly --cols cards fit, so a row never ends on a sliver. */
+  .track { --card-w: calc((100cqi - 4px - (var(--cols) - 1) * var(--s5)) / var(--cols)); }
+  .track.wide { --card-w: calc((100cqi - 4px - (var(--cols-wide) - 1) * var(--s5)) / var(--cols-wide)); }
   .track :global(.card) {
     flex: none;
-    width: clamp(150px, 11.5vw, 210px);
+    width: var(--card-w);
     scroll-snap-align: start;
   }
-  .track.wide :global(.card) { width: clamp(250px, 21vw, 370px); }
 
   .skcard {
-    flex: none; width: clamp(150px, 11.5vw, 210px);
+    flex: none; width: var(--card-w);
     aspect-ratio: 1; border-radius: var(--r-card);
   }
-  .skcard.wide { width: clamp(250px, 21vw, 370px); aspect-ratio: 16 / 9; }
+  .skcard.wide { aspect-ratio: 16 / 9; }
   .skgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s2) var(--s4); }
   .skrow { height: 56px; border-radius: var(--r-row); }
   .gridwrap { min-width: 0; }

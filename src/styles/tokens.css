@@ -77,6 +77,11 @@
   --t-wash: 800ms;
 }
 
+/* Big screens get a roomier panel and player; narrow ones a slimmer panel. */
+@media (min-width: 2400px) { :root { --panel-w: 400px; --sidebar-w: 260px; } }
+@media (min-width: 3600px) { :root { --panel-w: 460px; --sidebar-w: 280px; --player-h: 92px; } }
+@media (max-width: 900px) { :root { --panel-w: min(340px, calc(100vw - 24px)); --player-gap: 12px; } }
+
 :root[data-density='compact'] { --space: 3.25px; --player-h: 76px; --titlebar-h: 52px; }
 
 @media (prefers-reduced-motion: reduce) {

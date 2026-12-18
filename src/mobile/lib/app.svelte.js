@@ -1497,8 +1497,15 @@ export function start() {
     showPairOverlay(true, 'Pairing this phone…', 'pairing');
     pairWithLink(code).catch((error) => showPairOverlay(true, (error && error.message) || 'Could not pair this phone.', 'pairing'));
   });
+  // The same app is served at /mobile, /remote and /party. Each installs on
+  // its own: the manifest and the service worker take the page's own path.
+  const appPath = ['/mobile', '/remote', '/party'].find((path) => location.pathname === path || location.pathname.startsWith(path + '/'));
+  if (appPath && appPath !== '/mobile') {
+    const link = document.querySelector('link[rel="manifest"]');
+    if (link) link.setAttribute('href', '/mobile-manifest.webmanifest?app=' + appPath);
+  }
   if ('serviceWorker' in navigator) {
-    const register = () => navigator.serviceWorker.register('/mobile-sw.js', { scope: location.pathname.startsWith('/mobile') ? '/mobile' : '/' }).catch(() => {});
+    const register = () => navigator.serviceWorker.register('/mobile-sw.js', { scope: appPath || '/' }).catch(() => {});
     if (document.readyState === 'complete') register(); else window.addEventListener('load', register);
   }
   // If the host never answers, surface the fallback; later successful syncs
