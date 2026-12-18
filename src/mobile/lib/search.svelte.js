@@ -3,7 +3,7 @@
 
 import { S, searchSongs, rememberSource, setSearchSource, idbAll } from './app.svelte.js';
 
-export const Q = $state({ query: '', results: [], status: 'idle', source: '', saved: [] });
+export const Q = $state({ query: '', results: [], status: 'idle', source: '', note: '', saved: [] });
 let searchRequest = 0;
 
 export async function runSearch(query) {
@@ -14,8 +14,21 @@ export async function runSearch(query) {
   Q.status = 'loading';
   const source = S.searchSource;
   Q.source = source;
+  Q.note = '';
+  const label = (value) => (value === 'soundcloud' ? 'SoundCloud' : 'YouTube');
   try {
-    const songs = (await searchSongs(query, source)).slice(0, 20);
+    let songs;
+    try {
+      songs = await searchSongs(query, source);
+    } catch (error) {
+      // The chosen source is down: show the other one instead of an error.
+      if (id !== searchRequest || source !== S.searchSource) return;
+      const other = source === 'soundcloud' ? 'youtube' : 'soundcloud';
+      songs = await searchSongs(query, other);
+      if (id !== searchRequest || source !== S.searchSource) return;
+      Q.note = `${label(source)} isn’t answering right now, so these are from ${label(other)}.`;
+    }
+    songs = songs.slice(0, 20);
     if (id !== searchRequest || source !== S.searchSource) return;
     songs.forEach(rememberSource);
     Q.saved = (await idbAll('tracks').catch(() => [])).map((item) => item.id);

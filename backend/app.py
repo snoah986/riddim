@@ -65,7 +65,7 @@ except ImportError:
     import chrome_login
 try:
     from .matcher import backfill_listens, ingest_track
-    from .providers.soundcloud import SoundCloudProvider
+    from .providers.soundcloud import SoundCloudProvider, SoundCloudNotPlayable
     from .radio import normalize_radio_tracks
     from .party import PARTY_STORE, PartyStore
     from .lyrics_yrc import build_cadence_lines, fetch_netease_yrc
@@ -75,7 +75,7 @@ try:
     from .updater import Updater, wait_for_predecessor, watch_shell
 except ImportError:
     from matcher import backfill_listens, ingest_track
-    from providers.soundcloud import SoundCloudProvider
+    from providers.soundcloud import SoundCloudProvider, SoundCloudNotPlayable
     from radio import normalize_radio_tracks
     from party import PARTY_STORE, PartyStore
     from lyrics_yrc import build_cadence_lines, fetch_netease_yrc
@@ -648,6 +648,32 @@ QUALITY_FORMATS = {
     "low": "bestaudio[abr<=128]/140/bestaudio/best",
 }
 
+# yt-dlp needs a JavaScript runtime to answer YouTube's signature challenges.
+# It only looks for Deno unless told otherwise, and "js_engine" (used here
+# before) is not a yt-dlp option at all, so a PC with only Node installed
+# extracted without a solver and lost most formats. Offer every runtime yt-dlp
+# supports; it uses whichever one is installed. The solver scripts come from
+# the yt-dlp-ejs package (requirements.txt); "ejs:github" is the fallback
+# yt-dlp may fetch when that package is missing.
+YTDLP_JS_RUNTIMES = ("deno", "node", "bun")
+
+
+def ytdlp_options(**extra):
+    """Base yt-dlp options shared by every extraction and download."""
+    options = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "socket_timeout": 20,
+        "retries": 3,
+        "extractor_retries": 2,
+        "js_runtimes": {name: {} for name in YTDLP_JS_RUNTIMES},
+        "remote_components": ["ejs:github"],
+    }
+    options.update(extra)
+    return options
+
+
 # ---------------------------------------------------------------------------
 # Security: input validation, path safety, and rate limiting.
 # This server holds Google session cookies, so every user-controlled value is
@@ -844,18 +870,15 @@ def download_to_cache(video_id, headers):
         try:
             with _cache_semaphore:
                 import yt_dlp
-                options = {
-                    # Same preference as live "high" streaming: Opus (251, ~160 kbps)
-                    # beats the cookie-less AAC (140, ~128 kbps), so replaying a saved
-                    # song never sounds worse than streaming it.
-                    "format": QUALITY_FORMATS["high"],
-                    "quiet": True, "no_warnings": True, "noplaylist": True,
-                    "js_engine": "node",
-                    "outtmpl": str(CACHE_DIR / f"{vid}.%(ext)s"),
-                    # No cookies: they make some extractions return
-                    # storyboard-only formats and the download fails. Default
-                    # clients are safer than forcing android/ios.
-                }
+                # Same preference as live "high" streaming: Opus (251, ~160 kbps)
+                # beats the cookie-less AAC (140, ~128 kbps), so replaying a saved
+                # song never sounds worse than streaming it. No cookies: they make
+                # some extractions return storyboard-only formats and the download
+                # fails. Default clients are safer than forcing android/ios.
+                options = ytdlp_options(
+                    format=QUALITY_FORMATS["high"],
+                    outtmpl=str(CACHE_DIR / f"{vid}.%(ext)s"),
+                )
                 with yt_dlp.YoutubeDL(options) as downloader:
                     downloader.download([f"https://www.youtube.com/watch?v={vid}"])
                 evict_cache()
@@ -891,13 +914,11 @@ def fetch_audio_file(video_id, timeout=120):
                 pass
         try:
             import yt_dlp
-            options = {
-                "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/140/251",
-                "quiet": True, "no_warnings": True, "noplaylist": True,
-                "js_engine": "node",
-                "socket_timeout": 30,
-                "outtmpl": str(CACHE_DIR / f"{vid}.%(ext)s"),
-            }
+            options = ytdlp_options(
+                format="bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/140/251",
+                socket_timeout=30,
+                outtmpl=str(CACHE_DIR / f"{vid}.%(ext)s"),
+            )
             with yt_dlp.YoutubeDL(options) as downloader:
                 downloader.download([f"https://www.youtube.com/watch?v={vid}"])
             evict_cache()
@@ -1457,14 +1478,16 @@ SEARCH_SCORES_CACHE = {"at": 0.0, "value": None}
 SEARCH_SCORES_TTL = 60
 
 
-def search_cache_get(key):
-    """Return a recent successful search payload, or None."""
+def search_cache_get(key, max_age=None):
+    """Return a recent successful search payload, or None.
+
+    Expired entries are kept (the cache is cleared when full) so a search that
+    fails outright can still answer with the last good result for the query.
+    """
+    max_age = SEARCH_CACHE_TTL if max_age is None else max_age
     with SEARCH_CACHE_LOCK:
         entry = SEARCH_CACHE.get(key)
-        if entry is None:
-            return None
-        if time.time() - entry[0] > SEARCH_CACHE_TTL:
-            SEARCH_CACHE.pop(key, None)
+        if entry is None or time.time() - entry[0] > max_age:
             return None
         return entry[1]
 
@@ -1515,12 +1538,132 @@ def search_preference_score(item, scores):
             + scores["title"].get(title, 0))
 
 
+SEARCH_STALE_MAX_AGE = 30 * 60
+SEARCH_FAILED_MESSAGE = "YouTube search isn't answering right now. Try again in a moment."
+_ANON_YT = {"client": None, "at": 0.0}
+_ANON_YT_LOCK = threading.Lock()
+# ytmusicapi sessions are not thread-safe: searches through one client queue.
+_SEARCH_CLIENT_LOCK = threading.Lock()
+
+
+def get_anonymous_yt(fresh=False):
+    """A signed-out YouTube Music client. Search works without an account, so
+    a lapsed or missing sign-in never takes search down with it."""
+    with _ANON_YT_LOCK:
+        if fresh or _ANON_YT["client"] is None or time.time() - _ANON_YT["at"] > 6 * 60 * 60:
+            try:
+                from ytmusicapi import YTMusic
+                _ANON_YT["client"] = YTMusic()
+                _ANON_YT["at"] = time.time()
+            except Exception as exc:
+                print(f"Signed-out YouTube Music client failed: {exc}", flush=True)
+                _ANON_YT["client"] = None
+        return _ANON_YT["client"]
+
+
+def _ytmusic_search_items(client, query, filter_name):
+    """Run one search through a ytmusicapi client and return result items."""
+    if filter_name:
+        raw_results = client.search(query, filter=filter_name)
+        kind = filter_name[:-1] if filter_name.endswith("s") else filter_name
+        return [item for item in (search_item(raw, kind) for raw in (raw_results or [])) if item]
+    # One broad search is not enough: YouTube Music tends to fill it with
+    # songs and silently omit artists/albums. Fetch each catalog type
+    # explicitly, then concatenate in the UI's intentional order.
+    groups = []
+    failures = []
+    for kind, api_filter in (("song", "songs"), ("artist", "artists"),
+                             ("album", "albums"), ("playlist", "playlists")):
+        try:
+            try:
+                raw_results = client.search(query, filter=api_filter, limit=20)
+            except TypeError:
+                raw_results = client.search(query, filter=api_filter)
+            groups.extend(search_item(item, kind) for item in (raw_results or [])
+                          if isinstance(item, dict))
+        except Exception as category_error:
+            # Keep the useful categories if one filter is unsupported by a
+            # particular ytmusicapi/YouTube response. Songs are the one
+            # category search cannot do without.
+            if api_filter == "songs":
+                raise
+            failures.append(f"{api_filter}: {category_error}")
+    items = [item for item in groups if item]
+    if not items and failures:
+        raise RuntimeError("No searchable result categories were available")
+    return items
+
+
+def _ytdlp_search_items(query, limit=20):
+    """Plain YouTube search through yt-dlp: the last fallback for songs when
+    YouTube Music itself does not answer."""
+    import yt_dlp
+    options = ytdlp_options(extract_flat="in_playlist", skip_download=True, noplaylist=False)
+    with yt_dlp.YoutubeDL(options) as ydl:
+        info = ydl.extract_info(f"ytsearch{int(limit)}:{query}", download=False) or {}
+    items = []
+    for entry in info.get("entries") or []:
+        if not isinstance(entry, dict):
+            continue
+        video_id = clean(entry.get("id"))
+        if not valid_video_id(video_id):
+            continue
+        thumbs = entry.get("thumbnails") or []
+        thumbnail = (thumbs[-1].get("url") if thumbs and isinstance(thumbs[-1], dict) else "") \
+            or f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
+        item = search_item({
+            "videoId": video_id,
+            "title": entry.get("title"),
+            "artists": [{"name": entry.get("channel") or entry.get("uploader") or "YouTube",
+                         "id": entry.get("channel_id")}],
+            "thumbnails": [{"url": thumbnail}],
+            "duration": entry.get("duration") or 0,
+        }, "song")
+        if item:
+            items.append(item)
+    return items
+
+
+def run_search_with_fallbacks(query, filter_name):
+    """Search through every route that can answer, best first.
+
+    1. the signed-in YouTube Music session,
+    2. a signed-out YouTube Music client (also after an auth lapse),
+    3. a fresh signed-out client (an old one can hold a stale visitor id),
+    4. plain YouTube search through yt-dlp (songs only).
+    Returns (items, route). Raises the last error when nothing answers.
+    """
+    routes = []
+    signed_in = get_yt()
+    if signed_in is not None:
+        routes.append(("account", lambda: signed_in))
+    routes.append(("guest", lambda: get_anonymous_yt()))
+    routes.append(("guest-fresh", lambda: get_anonymous_yt(fresh=True)))
+    last_error = None
+    for name, make_client in routes:
+        client = make_client()
+        if client is None:
+            continue
+        try:
+            with _SEARCH_CLIENT_LOCK:
+                items = _ytmusic_search_items(client, query, filter_name)
+            if items or name != "account":
+                return items, name
+        except Exception as exc:
+            last_error = exc
+            print(f"Search route {name} failed for {query!r}: {exc}", flush=True)
+    if filter_name in (None, "songs"):
+        try:
+            return _ytdlp_search_items(query), "youtube"
+        except Exception as exc:
+            last_error = exc
+            print(f"yt-dlp search fallback failed for {query!r}: {exc}", flush=True)
+    raise last_error or RuntimeError("No search route is available")
+
+
 @app.get("/api/search")
-@rate_limit("search", 8, 10)
+@rate_limit("search", 24, 10)
 def search():
-    client = get_yt()
-    if client is None:
-        return api_error(RuntimeError("ytmusicapi is not available"))
     query = clean(request.args.get("q"))[:120]
     allowed = {"songs": "songs", "albums": "albums", "artists": "artists", "playlists": "playlists"}
     filter_name = allowed.get(clean(request.args.get("filter")).lower())
@@ -1531,32 +1674,7 @@ def search():
     if cached is not None:
         return jsonify(cached)
     try:
-        if filter_name:
-            raw_results = client.search(query, filter=filter_name)
-            items = [item for item in (search_item(raw, filter_name[:-1] if filter_name.endswith("s") else filter_name)
-                                      for raw in raw_results) if item]
-        else:
-            # One broad search is not enough: YouTube Music tends to fill it
-            # with songs and silently omit artists/albums. Fetch each catalog
-            # type explicitly, then concatenate in the UI's intentional order.
-            groups = []
-            failures = []
-            for kind, api_filter in (("song", "songs"), ("artist", "artists"),
-                                     ("album", "albums"), ("playlist", "playlists")):
-                try:
-                    try:
-                        raw_results = client.search(query, filter=api_filter, limit=20)
-                    except TypeError:
-                        raw_results = client.search(query, filter=api_filter)
-                    groups.extend(search_item(item, kind) for item in (raw_results or [])
-                                  if isinstance(item, dict))
-                except Exception as category_error:
-                    # Keep the useful categories if one filter is unsupported
-                    # by a particular ytmusicapi/YouTube response.
-                    failures.append(f"{api_filter}: {category_error}")
-            items = [item for item in groups if item]
-            if not items and failures:
-                raise RuntimeError("No searchable result categories were available")
+        items, route = run_search_with_fallbacks(query, filter_name)
         # Artist results without any channel ID are un-navigable: drop them so
         # the shelf never renders a card that cannot open its artist page.
         items = [item for item in items if item and not (item["type"] == "artist" and not item["id"])
@@ -1566,7 +1684,7 @@ def search():
             enumerate(items),
             key=lambda pair: (-search_preference_score(pair[1], scores), pair[0]),
         )]
-        payload = {"query": query, "results": items,
+        payload = {"query": query, "results": items, "route": route,
                    "songs": [item for item in items if item["type"] == "song"],
                    "artists": [item for item in items if item["type"] == "artist"],
                    "albums": [item for item in items if item["type"] == "album"],
@@ -1576,7 +1694,11 @@ def search():
     except Exception as exc:
         traceback.print_exc()
         print(f"Search failed for query={query!r}: {exc}", flush=True)
-        return jsonify({"error": str(exc), "results": []}), 500
+        stale = search_cache_get(cache_key, max_age=SEARCH_STALE_MAX_AGE)
+        if stale is not None:
+            return jsonify({**stale, "stale": True})
+        return jsonify({"error": SEARCH_FAILED_MESSAGE, "results": [], "songs": [],
+                        "retryable": True}), 503
 
 
 def require_yt():
@@ -3681,8 +3803,20 @@ def smart_mix():
     return jsonify({"mix": mix, "discovery": discovery, "source": "local_history"})
 
 
+SOUNDCLOUD_DOWN_MESSAGE = "SoundCloud isn't answering right now. Try again in a moment."
+SOUNDCLOUD_SEARCH_CACHE = {}
+SOUNDCLOUD_SEARCH_LOCK = threading.Lock()
+# Joined SoundCloud songs, kept briefly: a player asks for the same file again
+# for every seek (Range request), and each miss costs a full download.
+SOUNDCLOUD_AUDIO_CACHE = {}
+SOUNDCLOUD_AUDIO_LOCK = threading.Lock()
+SOUNDCLOUD_AUDIO_TTL = 20 * 60
+SOUNDCLOUD_AUDIO_KEEP = 4
+_soundcloud_fetch_locks = defaultdict(threading.Lock)
+
+
 @app.get("/api/soundcloud/search")
-@rate_limit("soundcloud", 12, 10)
+@rate_limit("soundcloud", 24, 10)
 def soundcloud_search():
     """Search SoundCloud in the app's song shape, in the same order as YouTube."""
     query = clean(request.args.get("q"))[:120]
@@ -3692,32 +3826,67 @@ def soundcloud_search():
         limit = min(max(int(request.args.get("limit") or 20), 1), 50)
     except (TypeError, ValueError):
         limit = 20
-    provider = SoundCloudProvider()
-    if not provider.enabled:
-        # Not configured is a normal state, not a failure: answer 200 with an
-        # explicit flag so every client can show a calm setup hint.
-        return jsonify({"source": "soundcloud", "configured": False,
-                        "songs": [], "results": [], "tracks": []})
+    key = (query.lower(), limit)
+    with SOUNDCLOUD_SEARCH_LOCK:
+        hit = SOUNDCLOUD_SEARCH_CACHE.get(key)
+    if hit and time.time() - hit[0] < SEARCH_CACHE_TTL:
+        return jsonify(hit[1])
     try:
-        songs = provider.search_songs(query, limit)
-        return jsonify({"source": "soundcloud", "songs": songs, "results": songs, "tracks": songs})
-    except Exception:
-        traceback.print_exc()
-        return jsonify({"error": "SoundCloud unavailable", "songs": []}), 502
+        songs = SoundCloudProvider().search_songs(query, limit)
+        payload = {"source": "soundcloud", "configured": True,
+                   "songs": songs, "results": songs, "tracks": songs}
+        with SOUNDCLOUD_SEARCH_LOCK:
+            if len(SOUNDCLOUD_SEARCH_CACHE) >= SEARCH_CACHE_MAX:
+                SOUNDCLOUD_SEARCH_CACHE.clear()
+            SOUNDCLOUD_SEARCH_CACHE[key] = (time.time(), payload)
+        return jsonify(payload)
+    except Exception as exc:
+        print(f"SoundCloud search failed for {query!r}: {exc}", flush=True)
+        if hit and time.time() - hit[0] < SEARCH_STALE_MAX_AGE:
+            return jsonify({**hit[1], "stale": True})
+        # SoundCloud needs no setup (the client id is read from its own
+        # player), so a failure here is an outage, never "not configured".
+        return jsonify({"source": "soundcloud", "error": SOUNDCLOUD_DOWN_MESSAGE, "retryable": True,
+                        "songs": [], "results": [], "tracks": []}), 503
+
+
+def soundcloud_audio_bytes(track_id):
+    """(bytes, mime) for one SoundCloud song, through a short in-memory cache.
+    Concurrent requests for the same song share one download."""
+    with _soundcloud_fetch_locks[track_id]:
+        with SOUNDCLOUD_AUDIO_LOCK:
+            hit = SOUNDCLOUD_AUDIO_CACHE.get(track_id)
+            if hit and time.time() - hit["at"] < SOUNDCLOUD_AUDIO_TTL:
+                hit["used"] = time.time()
+                return hit["data"], hit["mime"]
+        payload, mime = SoundCloudProvider().fetch_audio(track_id)
+        with SOUNDCLOUD_AUDIO_LOCK:
+            SOUNDCLOUD_AUDIO_CACHE[track_id] = {"data": payload, "mime": mime,
+                                                "at": time.time(), "used": time.time()}
+            while len(SOUNDCLOUD_AUDIO_CACHE) > SOUNDCLOUD_AUDIO_KEEP:
+                oldest = min(SOUNDCLOUD_AUDIO_CACHE, key=lambda k: SOUNDCLOUD_AUDIO_CACHE[k]["used"])
+                SOUNDCLOUD_AUDIO_CACHE.pop(oldest, None)
+        return payload, mime
 
 
 @app.get("/api/soundcloud/audio/<track_id>")
-@rate_limit("soundcloud-audio", 24, 10)
+@rate_limit("soundcloud-audio", 60, 10)
 def soundcloud_audio(track_id):
-    """Serve one SoundCloud song as a file. Encrypted streams answer 502."""
+    """Serve one SoundCloud song as a file, with Range support for seeking.
+    A song with no plain stream (encrypted only) answers 410."""
     if not re.fullmatch(r"\d{3,20}", track_id or ""):
         return jsonify({"error": "Bad track id"}), 400
-    provider = SoundCloudProvider()
     try:
-        payload, mime = provider.fetch_audio(track_id)
+        payload, mime = soundcloud_audio_bytes(track_id)
+    except SoundCloudNotPlayable:
+        return jsonify({"error": "This SoundCloud song can't be played here.",
+                        "stream": "none", "gone": True}), 410
     except Exception as exc:
-        return jsonify({"error": str(exc) or "not available", "stream": "none"}), 502
-    response = Response(payload, mimetype=mime)
+        print(f"SoundCloud audio failed for {track_id}: {exc}", flush=True)
+        return jsonify({"error": SOUNDCLOUD_DOWN_MESSAGE, "retryable": True}), 502
+    import io
+    response = send_file(io.BytesIO(payload), mimetype=mime, conditional=True,
+                         download_name=f"{track_id}.{'mp3' if mime == 'audio/mpeg' else 'm4a'}")
     response.headers["Cache-Control"] = "no-store"
     response.headers["Accept-Ranges"] = "bytes"
     return response
@@ -5322,18 +5491,14 @@ def _progressive_video_url(video_id):
     ]
     last_error = None
     for attempt in attempts:
-        options = {
+        options = ytdlp_options(
             # Never add a DASH pair here: that would require runtime muxing and
             # makes the browser wait for a second stream before it can render.
-            "format": "best[ext=mp4][protocol^=http][acodec!=none][vcodec!=none][height=1080]/best[ext=mp4][protocol^=http][acodec!=none][vcodec!=none][height<=1080]/22/18/worst[ext=mp4]/worstvideo[ext=mp4]/worst[ext=webm]/worst",
-            "format_sort": ["res:1080", "fps:30", "br"],
-            "quiet": True,
-            "no_warnings": True,
-            "noplaylist": True,
-            "socket_timeout": 15,
-            "js_engine": "node",
-            "extractor_args": attempt["extractor_args"] or {},
-        }
+            format="best[ext=mp4][protocol^=http][acodec!=none][vcodec!=none][height=1080]/best[ext=mp4][protocol^=http][acodec!=none][vcodec!=none][height<=1080]/22/18/worst[ext=mp4]/worstvideo[ext=mp4]/worst[ext=webm]/worst",
+            format_sort=["res:1080", "fps:30", "br"],
+            socket_timeout=15,
+            extractor_args=attempt["extractor_args"] or {},
+        )
         try:
             with yt_dlp.YoutubeDL(options) as downloader:
                 info = downloader.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
@@ -5588,20 +5753,18 @@ def resolve_stream_url(video_id, quality="high"):
     attempts = [
         {"format": QUALITY_FORMATS[quality]},
         {"format": "ba/b/bestaudio/best"},
+        # Last resort: android_vr needs no JavaScript challenge solver, so it
+        # still answers when no JS runtime works on this PC. Its muxed MP4
+        # (format 18) carries the audio pick_stream_url falls back to.
+        {"format": "ba/b/18", "extractor_args": {"youtube": {"player_client": ["android_vr"]}}},
     ]
     for index, opts in enumerate(attempts, start=1):
         try:
-            ydl_opts = {
-                "format": opts["format"],
-                # Do NOT ignore a no-formats result: for a deleted video yt-dlp
-                # reports "This video is unavailable" there, which lets the
-                # player skip it at once instead of retrying every pass.
-                "quiet": True,
-                "no_warnings": True,
-                "noplaylist": True,
-                "js_engine": "node",
-                "extractor_args": {},
-            }
+            # Do NOT ignore a no-formats result: for a deleted video yt-dlp
+            # reports "This video is unavailable" there, which lets the
+            # player skip it at once instead of retrying every pass.
+            ydl_opts = ytdlp_options(format=opts["format"],
+                                     extractor_args=opts.get("extractor_args") or {})
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
             url = pick_stream_url(info)
@@ -5719,6 +5882,8 @@ def stream(track_id):
         title = None
         if source == "youtube":
             stream_url, title = _cached_stream_url(source_id, quality)
+        elif source == "soundcloud" and not resolved.get("stream_url"):
+            stream_url = "soundcloud-joined"  # served by /api/soundcloud/audio
         else:
             stream_url = source_stream_url(source, source_id, resolved.get("stream_url"))
         if not stream_url:
@@ -5732,6 +5897,10 @@ def stream(track_id):
         # analyser (Theatre Mode visualizer showed no bars on direct streams),
         # and proxy URLs are also stable per video for the gapless preload.
         proxy_path = f"/api/proxy/{source_id}" if source == "youtube" else f"/api/proxy-source/{source}/{urllib.parse.quote(source_id, safe='') }"
+        if source == "soundcloud" and not resolved.get("stream_url"):
+            # Most SoundCloud songs no longer offer one progressive file, only
+            # HLS parts, which this route joins into one seekable file.
+            proxy_path = f"/api/soundcloud/audio/{urllib.parse.quote(source_id, safe='')}"
         return jsonify({"url": proxy_path, "cached": False, "title": title,
                         "source": source, "source_id": source_id, "video_id": source_id,
                         "canonical_id": track_id if valid_canonical_id(track_id) else None})
@@ -5754,6 +5923,9 @@ def proxy_source_stream(source, source_id):
         return jsonify({"error": "Invalid provider source"}), 400
     try:
         stream_url = source_stream_url(source, source_id)
+        if not stream_url and re.fullmatch(r"\d{3,20}", source_id):
+            # No single progressive file: serve the joined HLS parts instead.
+            return soundcloud_audio(source_id)
         if not stream_url:
             raise RuntimeError("Provider returned no playable stream")
         headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}

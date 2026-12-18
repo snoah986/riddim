@@ -126,7 +126,7 @@ export async function partySearch(query) {
     // A guest is not a paired phone: the room code and guest token let it search.
     const guest = P.guest || {};
     const guestAuth = guest.code ? `&code=${encodeURIComponent(guest.code)}&guest_id=${encodeURIComponent(guest.id)}&guest_token=${encodeURIComponent(guest.token || '')}` : '';
-    const data = await request('/api/search?q=' + encodeURIComponent(query) + guestAuth);
+    const data = await request('/api/search?filter=songs&q=' + encodeURIComponent(query) + guestAuth, { timeout: 25000 });
     if (id !== searchId) return;
     P.results = (data.songs || data.results || []).slice(0, 20);
   } catch {

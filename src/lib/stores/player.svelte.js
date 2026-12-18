@@ -53,7 +53,15 @@ async function streamUrl(track) {
   let url;
   if (track.source === 'soundcloud') url = `/api/soundcloud/audio/${encodeURIComponent(track.videoId)}`;
   else {
-    const res = await api.stream(track.videoId);
+    let res;
+    try { res = await api.stream(track.videoId); }
+    catch (err) {
+      // A gone song is final; anything else (a timeout, a provider blip)
+      // gets one more try before the player skips it.
+      if (err?.status === 410 || err?.status === 400) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      res = await api.stream(track.videoId);
+    }
     if (!res?.url) throw new Error('No stream');
     url = res.url;
   }
