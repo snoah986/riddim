@@ -119,6 +119,12 @@ export const api = {
   smartMix: () => get('/api/recommendations/smart-mix'),
   discover: (seedTrackId) => get('/api/recommendations/discover', { seed_track_id: seedTrackId }),
   mix: (videoId) => get(`/api/mix/${encodeURIComponent(videoId)}`),
+  // Endless Home feed: a few sections per page (YouTube Music shelves, mixes, songs).
+  homeFeed: (page = 0, signal) => get('/api/home/feed', { page }, { signal, timeout: 45000 }),
+  // Combine 2 to 5 artists into one round-robin mix.
+  compileMix: (artists) => post('/api/mix/compile', { artists }, { timeout: 60000 }),
+  genreMix: (genre) => get('/api/home/recommendations', { genre }, { timeout: 45000 }),
+  discoverArtists: () => get('/api/discover/artists', null, { timeout: 30000 }),
   favoriteArtists: () => get('/api/artists/favorites'),
   toggleFavoriteArtist: (artist) => post('/api/artists/favorite', {
     id: artist.id, name: artist.name, thumbnail: artist.thumbnail || '',

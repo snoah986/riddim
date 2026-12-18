@@ -1,9 +1,15 @@
 <script>
   // Home: greeting, search shortcut, quick picks from Liked (or the first
-  // playlist), moods, your playlists and songs saved on this phone. Paints
-  // from the phone's cache at once, then refreshes from the player.
+  // playlist), "Jump back in", Combine artists, moods, your playlists, songs
+  // saved on this phone, then the endless feed (mixes, YouTube Music shelves,
+  // songs) as you scroll. Paints from the phone's cache at once, then
+  // refreshes from the player.
+  import { onMount, untrack } from 'svelte';
   import Icon from '../../components/Icon.svelte';
   import Cover from '../components/Cover.svelte';
+  import MixTile from '../components/MixTile.svelte';
+  import ArtistMixer from '../components/ArtistMixer.svelte';
+  import { F, resetFeed, loadMoreFeed, retryFeed, playMix, playTracks, forgetBlend, jumpBackIn } from '../lib/feed.svelte.js';
   import { greeting } from '../../lib/format.js';
   import { S, request, showScreen, openPairing, playList, playSavedTrack, cacheGet, cachePut, idbAll } from '../lib/app.svelte.js';
   import { openPlaylist } from '../lib/library.svelte.js';
@@ -13,15 +19,52 @@
   let items = $state([]);
   let picks = $state([]);
   let saved = $state([]);
+  let jump = $state({ playlists: [], tracks: [] });
+  let sentinel = $state();
+  let atBottom = false;
   const hello = greeting();
 
-  // Load on open, and again once the phone pairs.
-  $effect(() => { S.token; load(); });
+  // Load on open, and again once the phone pairs (the feed starts over).
+  let feedFor;
+  $effect(() => {
+    const token = S.token;
+    untrack(() => {
+      load();
+      if (feedFor !== token) { feedFor = token; resetFeed(); if (atBottom) more(); }
+    });
+  });
+
+  async function more() {
+    // Keep loading while the bottom is still on screen.
+    while (atBottom && await loadMoreFeed()) await new Promise((r) => requestAnimationFrame(r));
+  }
+
+  onMount(() => {
+    if (!sentinel || !('IntersectionObserver' in window)) return;
+    const io = new IntersectionObserver((entries) => {
+      atBottom = entries.some((e) => e.isIntersecting);
+      if (atBottom) more();
+    }, { rootMargin: '0px 0px 900px 0px' });
+    io.observe(sentinel);
+    return () => io.disconnect();
+  });
+
+  function playSong(list, track) {
+    const i = list.findIndex((t) => (t.videoId || t.id) === (track.videoId || track.id));
+    playTracks(list, Math.max(0, i));
+  }
+  const songsOf = (items) => items.filter((x) => x.type === 'song').map((x) => ({ ...x, artist: x.artist || x.subtitle }));
+  function openCard(item, items) {
+    if (item.type === 'song') playSong(songsOf(items), item);
+    else if (item.type === 'playlist') openPlaylist(item.id, item.title);
+    else { showScreen('search'); runSearch(item.type === 'album' && item.subtitle ? `${item.title} ${item.subtitle}` : item.title); }
+  }
 
   async function load() {
     const cached = await cacheGet('playlists');
     if (Array.isArray(cached)) items = cached;
     saved = (await idbAll('tracks').catch(() => [])).slice(-6).reverse().map(({ blob, ...rest }) => rest);
+    if (S.token) jumpBackIn().then((value) => { jump = value; }).catch(() => {});
     try {
       const data = await request('/api/playlists');
       const list = Array.isArray(data) ? data : (data.playlists || []);
@@ -55,6 +98,29 @@
     </div>
   {/if}
 
+  {#if jump.playlists.length || jump.tracks.length}
+    <h2 class="section-title">Jump back in</h2>
+    <div class="shelf">
+      {#each jump.playlists as item (item.id)}
+        <button class="card" onclick={() => openPlaylist(item.id, item.title)}><Cover src={item.thumbnail} size={132} radius={18} /><strong class="clamp">{item.title}</strong><small class="ellipsis">Playlist</small></button>
+      {/each}
+      {#each jump.tracks as track, i (track.videoId)}
+        <button class="card" onclick={() => playTracks(jump.tracks, i)}><Cover src={track.thumbnail} size={132} radius={18} /><strong class="clamp">{track.title}</strong><small class="ellipsis">{track.artist || ''}</small></button>
+      {/each}
+    </div>
+  {/if}
+
+  {#if S.token}<ArtistMixer />{/if}
+
+  {#if F.blends.length}
+    <h2 class="section-title">Your blends</h2>
+    <div class="shelf">
+      {#each F.blends as card (card.id)}
+        <span class="blend"><MixTile {card} busy={F.busy === card.id} onplay={() => playMix(card)} /><button class="forget" onclick={() => forgetBlend(card.id)} aria-label="Remove {card.title}"><Icon name="close" size={12} /></button></span>
+      {/each}
+    </div>
+  {/if}
+
   <h2 class="section-title">Moods and moments</h2>
   <div class="chips wrap">{#each MOODS as name}<button class="chip" onclick={() => mood(name)}>{name}</button>{/each}</div>
 
@@ -76,6 +142,33 @@
       </button>
     {/each}
   {/if}
+  {#each F.sections as section (section.id)}
+    <h2 class="section-title">{section.title}</h2>
+    <div class="shelf">
+      {#if section.kind === 'mixes'}
+        {#each section.items as card (card.id)}<MixTile {card} busy={F.busy === card.id} onplay={() => playMix(card)} />{/each}
+      {:else if section.kind === 'tracks'}
+        {#each section.items as track (track.videoId || track.id)}
+          <button class="card" onclick={() => playSong(section.items, track)}><Cover src={track.thumbnail} size={132} radius={18} /><strong class="clamp">{track.title}</strong><small class="ellipsis">{track.artist || ''}</small></button>
+        {/each}
+      {:else}
+        {#each section.items as item (item.type + ':' + item.id)}
+          <button class="card" class:artist={item.type === 'artist'} onclick={() => openCard(item, section.items)}><Cover src={item.thumbnail} size={132} radius={item.type === 'artist' ? 66 : 18} icon={item.type === 'artist' ? 'user' : 'music'} /><strong class="clamp">{item.title}</strong><small class="ellipsis">{item.subtitle || ''}</small></button>
+        {/each}
+      {/if}
+    </div>
+  {/each}
+
+  <div class="tail" bind:this={sentinel}>
+    {#if F.loading}
+      <div class="loading"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
+    {:else if F.failed}
+      <p class="empty">Couldn’t load more.<br /><button class="pill" onclick={retryFeed}>Try again</button></p>
+    {:else if S.token && !F.hasMore && F.sections.length}
+      <p class="empty">That’s everything for now.</p>
+    {/if}
+  </div>
+
   {#if !S.token && !S.registry}
     <p class="empty">Pair this phone with the player to bring in your library.<br /><button class="pill accent" onclick={openPairing}>Pair this phone</button></p>
   {/if}
@@ -96,4 +189,13 @@
   .copy { min-width: 0; display: grid; gap: 2px; }
   .copy strong { font-size: 15px; font-weight: 600; }
   .copy small { color: var(--text-3); font-size: 13px; }
+  .card.artist strong, .card.artist small { text-align: center; }
+  .blend { position: relative; flex: none; scroll-snap-align: start; }
+  .forget { position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: rgb(0 0 0 / 0.5); color: #fff; }
+  .tail { min-height: 24px; }
+  .loading { display: flex; justify-content: center; gap: 6px; padding: 22px 0; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); animation: pulse 900ms ease-in-out infinite; }
+  .dot:nth-child(2) { animation-delay: 150ms; }
+  .dot:nth-child(3) { animation-delay: 300ms; }
+  @keyframes pulse { 50% { opacity: 0.25; transform: scale(0.7); } }
 </style>

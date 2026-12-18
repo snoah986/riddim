@@ -110,7 +110,11 @@ REMOTE_PUBLIC_PREFIXES = (
 REMOTE_TOKEN_PATHS = {'/api/remote/state', '/api/remote/command', '/api/remote/commands/ack',
                       '/api/remote/wait',
                       # A paired phone on the tunnel searches and reads lyrics too.
-                      '/api/search', '/api/lyrics', '/api/karaoke-lyrics'}
+                      '/api/search', '/api/lyrics', '/api/karaoke-lyrics',
+                      # The phone's endless Home feed and its mixes.
+                      '/api/home/feed', '/api/home/recommendations', '/api/discover/artists',
+                      # ...and its "Jump back in" row.
+                      '/api/stats/recent-history', '/api/playlists/recent'}
 # Offline downloads and library health are phone features too, so they join
 # the paired-device surface instead of being locked to the desktop.
 REMOTE_TOKEN_PREFIXES = ('/api/proxy/', '/api/stream-cache/', '/api/tracks/',
@@ -118,7 +122,9 @@ REMOTE_TOKEN_PREFIXES = ('/api/proxy/', '/api/stream-cache/', '/api/tracks/',
                          # Backdrop loops for the phone's Now screen.
                          '/api/media/', '/media/',
                          # A paired phone can play the SoundCloud source too.
-                         '/api/soundcloud/')
+                         '/api/soundcloud/',
+                         # Song radios and artist blends (/api/mix/<id>, /api/mix/compile).
+                         '/api/mix/')
 
 # A phone on mobile data waits on the tunnel for every library read. Keep the
 # last good answer per key for two minutes so a reopen is instant; ?refresh=1
@@ -4883,6 +4889,71 @@ def recent_playlists():
                                         "thumbnail": row["thumbnail"], "count": row["track_count"]} for row in rows]})
 
 
+def _normalize_ytm_home(feed):
+    """Normalize ytmusicapi get_home() shelves for the UI (songs, playlists,
+    albums and artists), shared by /api/ytm/feed and the endless /api/home/feed."""
+    shelves = []
+    for index, shelf in enumerate(feed or []):
+        contents = shelf.get("contents") or []
+        if not contents:
+            continue
+        items = []
+        for item in contents:
+            if not isinstance(item, dict):
+                continue
+            video_id = clean(item.get("videoId"))
+            playlist_id = clean(item.get("playlistId"))
+            browse_id = clean(item.get("browseId"))
+            reported_type = clean(item.get("resultType") or item.get("type")).lower()
+            item_type = "song" if video_id else ("playlist" if playlist_id else "item")
+            if browse_id:
+                item_type = ("artist" if browse_id.startswith("UC") else
+                             "album" if browse_id.startswith("MPRE") else
+                             "playlist" if browse_id.startswith(("VL", "PL", "RD", "OLAK")) else "item")
+
+            if item_type == "song":
+                track = track_data(item)
+                if not track:
+                    continue
+                items.append({
+                    "id": track["videoId"],
+                    "videoId": track["videoId"],
+                    "type": "song",
+                    "title": track["title"],
+                    "subtitle": track["artist"],
+                    "artist": track["artist"],
+                    "artistId": track.get("artistId"),
+                    "album": track.get("album"),
+                    "albumId": track.get("albumId"),
+                    "duration": track.get("duration"),
+                    "thumbnail": track["thumbnail"],
+                    "track_count": item.get("itemCount"),
+                    "views": item.get("views"),
+                })
+                continue
+
+            title = clean(_field_text(item.get("title")) or _field_text(item.get("name")))
+            item_id = playlist_id or browse_id
+            if not title or not item_id:
+                continue
+            if reported_type in ("album", "artist"):
+                item_type = reported_type
+            items.append({
+                "id": item_id,
+                "type": item_type,
+                "title": title,
+                "subtitle": clean(_first_artist(item.get("artists") or item.get("author"))) or clean(_field_text(item.get("description"))),
+                "thumbnail": _thumbnail_url(item.get("thumbnails") or item.get("thumbnail")),
+                "track_count": item.get("itemCount"),
+                "views": item.get("views"),
+            })
+        if items:
+            shelves.append({"id": f"shelf-{index}",
+                            "title": shelf.get("title") or "Your YouTube home",
+                            "strapline": shelf.get("strapline") or "", "items": items})
+    return shelves
+
+
 YTM_FEED_CACHE = {"at": 0.0, "payload": None}
 YTM_FEED_TTL = 300  # seconds; the home feed is personalized but not real-time
 
@@ -4910,65 +4981,7 @@ def ytm_feed():
         return jsonify(cached), 200
     try:
         feed = client.get_home(limit=limit)
-        shelves = []
-        for index, shelf in enumerate(feed or []):
-            contents = shelf.get("contents") or []
-            if not contents:
-                continue
-            items = []
-            for item in contents:
-                if not isinstance(item, dict):
-                    continue
-                video_id = clean(item.get("videoId"))
-                playlist_id = clean(item.get("playlistId"))
-                browse_id = clean(item.get("browseId"))
-                reported_type = clean(item.get("resultType") or item.get("type")).lower()
-                item_type = "song" if video_id else ("playlist" if playlist_id else "item")
-                if browse_id:
-                    item_type = ("artist" if browse_id.startswith("UC") else
-                                 "album" if browse_id.startswith("MPRE") else
-                                 "playlist" if browse_id.startswith(("VL", "PL", "RD", "OLAK")) else "item")
-
-                if item_type == "song":
-                    track = track_data(item)
-                    if not track:
-                        continue
-                    items.append({
-                        "id": track["videoId"],
-                        "videoId": track["videoId"],
-                        "type": "song",
-                        "title": track["title"],
-                        "subtitle": track["artist"],
-                        "artist": track["artist"],
-                        "artistId": track.get("artistId"),
-                        "album": track.get("album"),
-                        "albumId": track.get("albumId"),
-                        "duration": track.get("duration"),
-                        "thumbnail": track["thumbnail"],
-                        "track_count": item.get("itemCount"),
-                        "views": item.get("views"),
-                    })
-                    continue
-
-                title = clean(_field_text(item.get("title")) or _field_text(item.get("name")))
-                item_id = playlist_id or browse_id
-                if not title or not item_id:
-                    continue
-                if reported_type in ("album", "artist"):
-                    item_type = reported_type
-                items.append({
-                    "id": item_id,
-                    "type": item_type,
-                    "title": title,
-                    "subtitle": clean(_first_artist(item.get("artists") or item.get("author"))) or clean(_field_text(item.get("description"))),
-                    "thumbnail": _thumbnail_url(item.get("thumbnails") or item.get("thumbnail")),
-                    "track_count": item.get("itemCount"),
-                    "views": item.get("views"),
-                })
-            if items:
-                shelves.append({"id": f"shelf-{index}",
-                                "title": shelf.get("title") or "Your YouTube home",
-                                "strapline": shelf.get("strapline") or "", "items": items})
+        shelves = _normalize_ytm_home(feed)
         payload = {"shelves": shelves}
         YTM_FEED_CACHE["payload"], YTM_FEED_CACHE["at"] = payload, time.time()
         return jsonify(payload), 200
@@ -4978,6 +4991,212 @@ def ytm_feed():
         if YTM_FEED_CACHE.get("payload"):
             return jsonify({**YTM_FEED_CACHE["payload"], "cached": True}), 200
         return jsonify({"error": str(exc), "shelves": []}), 502
+
+
+# ---- Endless Home feed ------------------------------------------------------
+# The Home page asks for /api/home/feed?page=N as the user scrolls. Each page
+# mixes a few kinds of section: YouTube Music home shelves (signed in), mix
+# cards (artist blends, song radios, genre mixes), "Because you listen to"
+# shelves, genre shelves and older listening history. Every page is cheap: at
+# most two provider searches, plus one shared, cached get_home().
+HOME_FEED_PAGES = 40
+HOME_FEED_PAGE_TTL = 300
+HOME_FEED_CACHE = {}
+HOME_FEED_LOCK = threading.Lock()
+_PUBLIC_FEED_CLIENT = {"client": None}
+HOME_FEED_GENRES = list(GENRE_ARTIST_SEEDS)
+HOME_FEED_VARIANTS = (("{genre} hits", "{genre} hits"),
+                      ("new {genre} songs", "New {genre}"),
+                      ("{genre} underground", "{genre} deep cuts"))
+HOME_FEED_MIX_TITLES = ("Mixes for you", "More mixes", "Blends and stations", "Mix it up")
+HOME_FEED_HISTORY_TITLES = ("Back in rotation", "Played before", "From your history", "Remember these?")
+
+
+def _feed_client():
+    """The signed-in client, or an anonymous one so guests still scroll."""
+    client = get_yt()
+    if client is not None:
+        return client
+    if _PUBLIC_FEED_CLIENT["client"] is None:
+        try:
+            from ytmusicapi import YTMusic
+            _PUBLIC_FEED_CLIENT["client"] = YTMusic()
+        except Exception:
+            return None
+    return _PUBLIC_FEED_CLIENT["client"]
+
+
+def _primary_artist(name):
+    """'M Huncho, D-Block Europe' or 'A feat. B' -> the first credited artist."""
+    name = clean(name)
+    return clean(re.split(r",|&| x | feat\.? | ft\.? | featuring ", name, maxsplit=1, flags=re.I)[0]) or name
+
+
+def _feed_top_artists(limit, offset=0):
+    with db_connection() as db:
+        rows = db.execute("""SELECT artist, MAX(thumbnail_url) thumbnail, COUNT(*) plays
+            FROM listens WHERE artist != '' GROUP BY lower(artist)
+            ORDER BY plays DESC, MAX(played_at_timestamp) DESC LIMIT ? OFFSET ?""",
+                          (limit, offset)).fetchall()
+    artists, seen = [], set()
+    for row in rows:
+        name = _primary_artist(row["artist"])
+        if name and name.casefold() not in seen:
+            seen.add(name.casefold())
+            artists.append({"name": name, "thumbnail": row["thumbnail"] or None})
+    return artists
+
+
+def _feed_history(limit, offset):
+    with db_connection() as db:
+        rows = db.execute("""SELECT video_id, MAX(title) title, MAX(artist) artist,
+            MAX(album) album, MAX(thumbnail_url) thumbnail, COUNT(*) plays,
+            MAX(played_at_timestamp) played_at
+            FROM listens WHERE video_id != '' GROUP BY video_id
+            ORDER BY played_at DESC LIMIT ? OFFSET ?""", (limit, offset)).fetchall()
+    return [track for track in (stat_track(row) for row in rows) if track]
+
+
+def _feed_search_tracks(client, query, limit=16):
+    tracks, seen = [], set()
+    for item in _search_provider_songs(client, query, limit):
+        track = track_data(item)
+        if track and valid_video_id(track["videoId"]) and track["videoId"] not in seen:
+            seen.add(track["videoId"])
+            tracks.append(track)
+    return tracks
+
+
+def _feed_ytm_shelves():
+    """The signed-in YouTube Music home, shared with /api/ytm/feed's cache."""
+    client = get_yt()
+    if client is None:
+        return []
+    cached = YTM_FEED_CACHE.get("payload")
+    if cached and time.time() - YTM_FEED_CACHE["at"] < YTM_FEED_TTL:
+        return cached.get("shelves") or []
+    try:
+        shelves = _normalize_ytm_home(client.get_home(limit=20))
+        YTM_FEED_CACHE["payload"], YTM_FEED_CACHE["at"] = {"shelves": shelves}, time.time()
+        return shelves
+    except Exception as exc:
+        print(f"Home feed: YouTube Music home failed: {exc}", flush=True)
+        return (cached or {}).get("shelves") or []
+
+
+def _feed_mix_cards(page, top_artists):
+    """Artist blends, song radios and genre mixes. Cards carry what the client
+    needs to build the queue on tap (POST /api/mix/compile, /api/mix/<id> or
+    /api/home/recommendations?genre=), so the page itself costs no searches."""
+    cards = []
+    pool = top_artists[page * 3:page * 3 + 6] or top_artists[:6]
+    if len(pool) < 2:
+        genre = HOME_FEED_GENRES[page % len(HOME_FEED_GENRES)]
+        pool = [{"name": name, "thumbnail": None} for name in GENRE_ARTIST_SEEDS[genre]]
+    pairs = [(0, 1), (2, 3), (0, 2), (1, 3), (4, 5)]
+    for a, b in pairs:
+        if b < len(pool):
+            names = [pool[a]["name"], pool[b]["name"]]
+            cards.append({"id": f"blend-{page}-{a}-{b}", "type": "artists", "artists": names,
+                          "title": f"{names[0]} + {names[1]}", "subtitle": "Artist blend",
+                          "thumbnail": pool[a]["thumbnail"] or pool[b]["thumbnail"]})
+    if len(pool) >= 3:
+        names = [artist["name"] for artist in pool[:3]]
+        cards.insert(1, {"id": f"trio-{page}", "type": "artists", "artists": names,
+                         "title": f"{names[0]}, {names[1]} & {names[2]}", "subtitle": "Three-way blend",
+                         "thumbnail": pool[0]["thumbnail"]})
+    for track in _feed_history(3, page * 3):
+        cards.append({"id": f"radio-{track['videoId']}", "type": "radio", "seed": track["videoId"],
+                      "title": f"{track['title']} Radio", "subtitle": track["artist"] or "Song radio",
+                      "thumbnail": track["thumbnail"]})
+    for offset in (0, 1):
+        genre = HOME_FEED_GENRES[(page * 2 + offset) % len(HOME_FEED_GENRES)]
+        cards.append({"id": f"genre-{page}-{offset}", "type": "genre", "genre": genre,
+                      "title": f"{genre} Mix", "subtitle": ", ".join(GENRE_ARTIST_SEEDS[genre][:3]),
+                      "thumbnail": None})
+    return cards[:10]
+
+
+def build_home_feed_page(page):
+    signed_in = get_yt() is not None
+    client = _feed_client()
+    sections = []
+
+    ytm = _feed_ytm_shelves() if signed_in else []
+    for index, shelf in enumerate(ytm[page * 2:page * 2 + 2]):
+        sections.append({"id": f"ytm-{page}-{index}", "kind": "cards", "source": "youtube",
+                         "title": shelf.get("title") or "From YouTube Music",
+                         "subtitle": shelf.get("strapline") or "", "items": shelf.get("items") or []})
+
+    top_artists = _feed_top_artists(40)
+    mixes = _feed_mix_cards(page, top_artists)
+    if mixes:
+        sections.append({"id": f"mixes-{page}", "kind": "mixes",
+                         "title": HOME_FEED_MIX_TITLES[page % len(HOME_FEED_MIX_TITLES)], "items": mixes})
+
+    if client is not None and page < len(top_artists):
+        name = top_artists[page]["name"]
+        try:
+            tracks = _feed_search_tracks(client, f"{name} top tracks")
+        except Exception as exc:
+            print(f"Home feed: artist shelf failed for {name!r}: {exc}", flush=True)
+            tracks = []
+        if tracks:
+            sections.append({"id": f"artist-{page}", "kind": "tracks", "title": f"Because you listen to {name}",
+                             "artist": name, "items": tracks})
+
+    if client is not None:
+        genre = HOME_FEED_GENRES[page % len(HOME_FEED_GENRES)]
+        query, title = HOME_FEED_VARIANTS[(page // len(HOME_FEED_GENRES)) % len(HOME_FEED_VARIANTS)]
+        try:
+            tracks = _feed_search_tracks(client, query.format(genre=genre))
+        except Exception as exc:
+            print(f"Home feed: genre shelf failed for {genre!r}: {exc}", flush=True)
+            tracks = []
+        if tracks:
+            sections.append({"id": f"genre-{page}", "kind": "tracks", "title": title.format(genre=genre),
+                             "items": tracks})
+
+    if page >= 1:
+        history = _feed_history(20, 20 + (page - 1) * 20)
+        if len(history) >= 4:
+            sections.append({"id": f"history-{page}", "kind": "tracks",
+                             "title": HOME_FEED_HISTORY_TITLES[page % len(HOME_FEED_HISTORY_TITLES)],
+                             "items": history})
+
+    return {"page": page, "has_more": page + 1 < HOME_FEED_PAGES, "signed_in": signed_in,
+            "sections": sections}
+
+
+@app.get("/api/home/feed")
+@rate_limit("home-feed", 20, 60)
+def home_feed():
+    try:
+        page = int(request.args.get("page", 0))
+    except (TypeError, ValueError):
+        return jsonify({"error": "page must be an integer", "sections": []}), 400
+    if not 0 <= page < HOME_FEED_PAGES:
+        return jsonify({"page": page, "has_more": False, "sections": []})
+    key = (page, get_yt() is not None)
+    refresh = request.args.get("refresh") == "1"
+    with HOME_FEED_LOCK:
+        entry = HOME_FEED_CACHE.get(key)
+    if entry and not refresh and time.time() - entry[0] < HOME_FEED_PAGE_TTL:
+        return jsonify(entry[1])
+    try:
+        payload = build_home_feed_page(page)
+    except Exception as exc:
+        traceback.print_exc()
+        if entry:
+            return jsonify({**entry[1], "cached": True})
+        return jsonify({"error": str(exc), "page": page, "has_more": page + 1 < HOME_FEED_PAGES,
+                        "sections": []}), 502
+    with HOME_FEED_LOCK:
+        HOME_FEED_CACHE[key] = (time.time(), payload)
+        if len(HOME_FEED_CACHE) > 2 * HOME_FEED_PAGES:
+            for stale in sorted(HOME_FEED_CACHE, key=lambda item: HOME_FEED_CACHE[item][0])[:HOME_FEED_PAGES]:
+                HOME_FEED_CACHE.pop(stale, None)
+    return jsonify(payload)
 
 
 @app.get("/api/artist/<browse_id>")

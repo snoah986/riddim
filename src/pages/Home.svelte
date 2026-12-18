@@ -3,6 +3,11 @@
   import Shelf from '../components/Shelf.svelte';
   import MediaCard from '../components/MediaCard.svelte';
   import TrackRow from '../components/TrackRow.svelte';
+  import MixCard from '../components/MixCard.svelte';
+  import ArtistMixer from '../components/ArtistMixer.svelte';
+  import HomeFeed from '../components/HomeFeed.svelte';
+  import { blends, forgetBlend } from '../lib/stores/blends.svelte.js';
+  import { playMixCard } from '../lib/playMix.js';
   import { session, showWelcome } from '../lib/stores/session.svelte.js';
   import {
     player, current, togglePlay, playQueue,
@@ -33,12 +38,16 @@
   const state = $state({
     quick: { loading: true, items: [] },
     recent: { loading: true, items: [] },
+    recentLists: [],
     mixes: { loading: true, items: [] },
     forgotten: { loading: true, items: [] },
     discover: { loading: true, items: [] },
     artists: { loading: true, items: [] },
     releases: { loading: true, items: [] },
   });
+  // The YouTube Music shelf already shown as "New releases", so the feed skips it.
+  let releasesTitle = $state('');
+  let feedKey = $state('');
 
   const homePlaylists = $derived.by(() => {
     const owned = library.playlists.filter((p) => p.owned && !p.auto);
@@ -53,6 +62,7 @@
     const key = session.phase === 'app' ? (session.authenticated ? 'auth' : 'guest') : null;
     if (!key || loadedFor === key) return;
     loadedFor = key;
+    feedKey = key;
     loadAll();
   });
 
@@ -80,11 +90,19 @@
     } catch { state.quick = { loading: false, items: [] }; }
   }
 
+  // "Jump back in": the playlists you opened last, then the songs you played.
   async function loadRecent() {
-    try {
-      const res = await api.recentHistory();
-      state.recent = { loading: false, items: uniqueTracks(res?.tracks).slice(0, 20) };
-    } catch { state.recent = { loading: false, items: [] }; }
+    const [hist, lists] = await Promise.allSettled([api.recentHistory(), api.recentPlaylists()]);
+    state.recentLists = lists.status === 'fulfilled' ? (lists.value?.playlists || []).filter((p) => p?.id && p.title) : [];
+    state.recent = { loading: false, items: hist.status === 'fulfilled' ? uniqueTracks(hist.value?.tracks).slice(0, 20) : [] };
+  }
+
+  let busyBlend = $state(null);
+  async function playBlend(card) {
+    if (busyBlend) return;
+    busyBlend = card.id;
+    await playMixCard(card);
+    busyBlend = null;
   }
 
   async function loadMixes() {
@@ -192,7 +210,7 @@
       const shelves = feed?.shelves || [];
       const pick = shelves.find((s) => /new|release|fresh/i.test(s.title || ''))
         || shelves.find((s) => (s.items || []).some((i) => i.type === 'album'));
-      if (pick) items = (pick.items || []).map(feedCard).filter(Boolean);
+      if (pick) { items = (pick.items || []).map(feedCard).filter(Boolean); if (items.length) releasesTitle = pick.title || ''; }
     } catch { /* try the local shelves next */ }
     if (!items.length) {
       try {
@@ -279,8 +297,12 @@
     </Shelf>
   {/if}
 
-  {#if state.recent.loading || state.recent.items.length}
-    <Shelf title="Recently played" loading={state.recent.loading}>
+  {#if state.recent.loading || state.recent.items.length || state.recentLists.length}
+    <Shelf title="Jump back in" loading={state.recent.loading}>
+      {#each state.recentLists as p (p.id)}
+        <MediaCard title={p.title} subtitle={p.count ? `Playlist · ${p.count} songs` : 'Playlist'} image={p.thumbnail}
+          onopen={() => openPlaylist(p.id)} onplay={() => playPlaylist(p)} menu={() => playlistMenu(p)} />
+      {/each}
       {#each state.recent.items as t, i (t.videoId)}
         <MediaCard title={t.title} subtitle={t.artist} image={t.thumbnail}
           playing={current()?.videoId === t.videoId && player.playing}
@@ -297,6 +319,20 @@
         <MediaCard wide title={item.title} subtitle={item.subtitle} image={item.image} playTitle="Play mix"
           onopen={() => playMix(item)} onplay={() => playMix(item)}
           menu={() => [{ label: 'Play mix', icon: 'play', run: () => playMix(item) }]} />
+      {/each}
+    </Shelf>
+  {/if}
+
+  <ArtistMixer seeds={state.artists.items} />
+
+  {#if blends.list.length}
+    <Shelf title="Your blends">
+      {#each blends.list as card (card.id)}
+        <MixCard {card} busy={busyBlend === card.id} onplay={() => playBlend(card)}
+          menu={() => [
+            { label: 'Play blend', icon: 'play', run: () => playBlend(card) },
+            { label: 'Remove from Your blends', icon: 'trash', run: () => forgetBlend(card.id) },
+          ]} />
       {/each}
     </Shelf>
   {/if}
@@ -370,6 +406,10 @@
         {/if}
       {/each}
     </Shelf>
+  {/if}
+
+  {#if feedKey}
+    <HomeFeed skipTitles={releasesTitle ? [releasesTitle] : []} resetKey={feedKey} />
   {/if}
 </div>
 
