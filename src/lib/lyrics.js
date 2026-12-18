@@ -21,6 +21,15 @@ function num(v) {
   return Number.isFinite(n) ? n : null;
 }
 
+// Syllable timing inside a word (Musixmatch rich sync, NetEase YRC), if any.
+function cleanParts(parts) {
+  if (!Array.isArray(parts) || parts.length < 2) return null;
+  const out = parts
+    .map((p) => ({ text: String(p?.text ?? '').trim(), start: num(p?.start), end: num(p?.end) }))
+    .filter((p) => p.text && p.start !== null);
+  return out.length > 1 ? out : null;
+}
+
 export function finishLines(raw, duration) {
   const lines = raw
     .map((l) => {
@@ -29,7 +38,7 @@ export function finishLines(raw, duration) {
       if (start === null) return null;
       const words = Array.isArray(l.words) && l.words.length
         ? l.words
-          .map((w) => ({ text: String(w.text ?? '').trim(), start: num(w.start), end: num(w.end) }))
+          .map((w) => ({ text: String(w.text ?? '').trim(), start: num(w.start), end: num(w.end), parts: cleanParts(w.parts) }))
           .filter((w) => w.text && w.start !== null)
         : null;
       return { start, end: num(l.end), text: text || (words ? words.map((w) => w.text).join(' ') : ''), words: words && words.length ? words : null };
@@ -49,7 +58,9 @@ export function finishLines(raw, duration) {
       for (let j = 0; j < line.words.length; j++) {
         const w = line.words[j];
         if (w.end === null || w.end <= w.start) w.end = j + 1 < line.words.length ? line.words[j + 1].start : line.end;
-        w.letters = letterTimes(w.text, w.start, w.end);
+        w.letters = w.parts && w.parts.map((p) => p.text).join('') === w.text
+          ? w.parts.flatMap((p) => letterTimes(p.text, p.start, Math.max(p.start, p.end ?? p.start)))
+          : letterTimes(w.text, w.start, w.end);
       }
     }
     line.gapAfter = i + 1 < lines.length ? Math.max(0, lines[i + 1].start - line.end) : 0;
@@ -58,8 +69,8 @@ export function finishLines(raw, duration) {
 }
 
 // ---- letter timing ---------------------------------------------------------------
-// Sources time words, not letters, so each word's span is shared out between its
-// letters. Sung vowels are held, so they get a bigger share than consonants;
+// Sources time words (sometimes syllables), not letters, so each word's or
+// syllable's span is shared out between its letters. Sung vowels are held, so they get a bigger share than consonants;
 // punctuation gets none and lights with the letter before it. It's an estimate
 // inside the word, but the word edges themselves stay exact.
 

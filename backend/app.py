@@ -68,7 +68,7 @@ try:
     from .providers.soundcloud import SoundCloudProvider
     from .radio import normalize_radio_tracks
     from .party import PARTY_STORE, PartyStore
-    from .lyrics_yrc import build_cadence_lines, fetch_netease_yrc
+    from .lyrics_yrc import build_cadence_lines, fetch_musixmatch_richsync, fetch_netease_yrc
     from .tunnel import TUNNEL_MANAGER
     from .remote_access import RemoteAccess
     from .registry import DeviceRegistry
@@ -78,7 +78,7 @@ except ImportError:
     from providers.soundcloud import SoundCloudProvider
     from radio import normalize_radio_tracks
     from party import PARTY_STORE, PartyStore
-    from lyrics_yrc import build_cadence_lines, fetch_netease_yrc
+    from lyrics_yrc import build_cadence_lines, fetch_musixmatch_richsync, fetch_netease_yrc
     from tunnel import TUNNEL_MANAGER
     from remote_access import RemoteAccess
     from registry import DeviceRegistry
@@ -3036,8 +3036,9 @@ def lyrics():
 def karaoke_lyrics():
     """Return syllable-level lyrics without local audio/ML processing.
 
-    NetEase YRC is preferred for true word timing. If it is unavailable, the
-    ordinary timed-line sources are expanded by the small cadence heuristic.
+    NetEase YRC is preferred for true word timing, then Musixmatch rich sync.
+    If neither has the song, the ordinary timed-line sources are expanded by
+    the small cadence heuristic.
     The response remains compatible with the regular lyric line schema.
     """
     title, artist = clean_track_meta(request.args.get("title"), request.args.get("artist"))
@@ -3047,8 +3048,12 @@ def karaoke_lyrics():
         if syllables:
             return jsonify({"source": "netease_yrc", "precise": True, "lines": syllables})
 
-        raw_lines = []
         seconds = parse_duration(duration)
+        rich = fetch_musixmatch_richsync(title, artist, seconds)
+        if rich:
+            return jsonify({"source": "musixmatch_richsync", "precise": True, "lines": rich})
+
+        raw_lines = []
         search_title, search_artist = title[:200], artist[:200]
         try:
             for record in rank_lyric_records(

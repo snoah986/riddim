@@ -1,10 +1,18 @@
 """Low-memory syllable lyric ingestion and cadence fallback.
 
 This module intentionally contains no audio model or forced aligner.  YRC
-payloads are parsed into small plain dictionaries, and ordinary line-timed
-lyrics are expanded into approximate word spans using a phonotactic heuristic.
+payloads and Musixmatch rich sync are parsed into small plain dictionaries,
+and ordinary line-timed lyrics are expanded into approximate word spans using
+a phonotactic heuristic.
+
+Timed word shape: {"text", "start", "end"} plus, when the source timed pieces
+of the word separately (syllables), "parts": [{"text", "start", "end"}] whose
+texts join to the word's text. The player uses parts to sweep inside a word.
 """
+import json
 import re
+import threading
+import time
 from statistics import median
 
 import requests
@@ -19,6 +27,51 @@ def _text(value):
     return " ".join(str(value or "").replace("\\n", " ").split()).strip()
 
 
+_JOIN_LETTER_RE = re.compile(r"[A-Za-z\u00c0-\u024f\u0400-\u04ff'\u2019-]")
+
+
+def join_timed_tokens(tokens):
+    """Group timed tokens (syllables or words) into words.
+
+    ``tokens`` are (raw_text, start, end) in order. Whitespace in the raw text
+    marks a word boundary; two tokens with no space between them are joined
+    into one word when both sides are letters of a spaced script (Latin,
+    Cyrillic), so "Hel"+"lo " becomes one word with two timed parts. CJK
+    tokens are never joined: each character is its own word.
+    """
+    words = []
+    current = None
+    previous_raw = ""
+    for raw, start, end in tokens:
+        raw = str(raw or "")
+        text = raw.strip()
+        if not text:
+            current = None
+            previous_raw = raw
+            continue
+        glued = (
+            current is not None
+            and previous_raw
+            and not previous_raw[-1].isspace()
+            and not raw[0].isspace()
+            and _JOIN_LETTER_RE.match(previous_raw[-1])
+            and _JOIN_LETTER_RE.match(raw[0])
+        )
+        part = {"text": text, "start": round(start, 3), "end": round(max(start, end), 3)}
+        if glued:
+            current.setdefault("parts", [dict(text=current["text"], start=current["start"], end=current["end"])])
+            current["parts"].append(part)
+            current["text"] += text
+            current["end"] = part["end"]
+        else:
+            current = dict(part)
+            words.append(current)
+        if raw[-1].isspace():
+            current = None
+        previous_raw = raw
+    return words
+
+
 def parse_yrc(yrc_string):
     """Parse NetEase YRC text into line and word timing spans in seconds."""
     lines = []
@@ -28,28 +81,18 @@ def parse_yrc(yrc_string):
             continue
         line_start = int(match.group(1)) / 1000.0
         line_duration = int(match.group(2)) / 1000.0
-        words = []
+        tokens = []
         for word_match in _WORD_RE.finditer(match.group(3)):
             word_offset = max(0, int(word_match.group(1))) / 1000.0
             word_duration = max(0, int(word_match.group(2))) / 1000.0
-            # Separators are restored between token elements below; trim token
-            # padding so upstream spacing cannot turn into doubled gaps.
-            word_text = word_match.group(3).strip()
-            if not word_text:
-                continue
-            start = round(line_start + word_offset, 3)
-            words.append({
-                "text": word_text,
-                "start": start,
-                "end": round(start + word_duration, 3),
-            })
+            start = line_start + word_offset
+            tokens.append((word_match.group(3), start, start + word_duration))
+        words = join_timed_tokens(tokens)
         if words:
             lines.append({
                 "start": round(line_start, 3),
                 "end": round(line_start + line_duration, 3),
-                # YRC token payloads often omit separators; keep words readable
-                # in both the plain line fallback and accessibility text.
-                "text": " ".join(word["text"].strip() for word in words).strip(),
+                "text": " ".join(word["text"] for word in words).strip(),
                 "words": words,
             })
     return lines
@@ -266,3 +309,136 @@ def build_cadence_lines(lrc_lines, duration=None, genre_hint=""):
             "gapAfter": round(max(0.0, (next_line if next_line is not None else end) - end), 3),
         })
     return result
+
+
+# ---- Musixmatch rich sync ---------------------------------------------------
+# Word (often syllable) timing for a large catalogue, through the desktop app's
+# anonymous token. It's unofficial: every failure is quiet, a refused token
+# backs off for a while, and results are cached per song.
+
+_MXM_BASE = "https://apic-desktop.musixmatch.com/ws/1.1/"
+_MXM_APP = "web-desktop-app-v1.0"
+_MXM_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Musixmatch/3.14 Chrome/112.0 Safari/537.36",
+    "Cookie": "x-mxm-token-guid=",
+    "Accept": "application/json",
+}
+_MXM_LOCK = threading.Lock()
+_MXM_STATE = {"token": None, "blocked_until": 0.0}
+_MXM_CACHE = {}  # (title, artist) -> lines or None
+_MXM_CACHE_MAX = 300
+
+
+def _mxm_call(method, params, timeout):
+    query = {"format": "json", "app_id": _MXM_APP, **params}
+    response = requests.get(_MXM_BASE + method, params=query, headers=_MXM_HEADERS, timeout=timeout)
+    response.raise_for_status()
+    message = (response.json() or {}).get("message") or {}
+    header = message.get("header") or {}
+    return int(header.get("status_code") or 0), header, message.get("body")
+
+
+def _mxm_token(timeout, renew=False):
+    with _MXM_LOCK:
+        if time.time() < _MXM_STATE["blocked_until"]:
+            return None
+        if _MXM_STATE["token"] and not renew:
+            return _MXM_STATE["token"]
+    try:
+        status, header, body = _mxm_call("token.get", {}, timeout)
+        token = (body or {}).get("user_token") if isinstance(body, dict) else None
+    except Exception:
+        status, header, token = 0, {}, None
+    with _MXM_LOCK:
+        if status == 200 and token and "UpgradeOnly" not in token:
+            _MXM_STATE["token"] = token
+            return token
+        # Captcha or rate limit: leave the service alone for a while.
+        _MXM_STATE["token"] = None
+        _MXM_STATE["blocked_until"] = time.time() + 600
+    return None
+
+
+def _mxm_authed(method, params, timeout):
+    """Call with the user token, renewing it once if it was refused."""
+    for attempt in range(2):
+        token = _mxm_token(timeout, renew=attempt > 0)
+        if not token:
+            return None
+        status, header, body = _mxm_call(method, {**params, "usertoken": token}, timeout)
+        if status == 401 and attempt == 0:
+            continue
+        return body if status == 200 else None
+    return None
+
+
+def parse_richsync(richsync_body):
+    """Parse a Musixmatch rich sync body into lines of timed words."""
+    try:
+        data = json.loads(richsync_body) if isinstance(richsync_body, str) else richsync_body
+    except (TypeError, ValueError):
+        return []
+    lines = []
+    for item in data if isinstance(data, list) else []:
+        if not isinstance(item, dict):
+            continue
+        try:
+            line_start = float(item.get("ts"))
+            line_end = float(item.get("te"))
+        except (TypeError, ValueError):
+            continue
+        chunks = [c for c in (item.get("l") or []) if isinstance(c, dict)]
+        tokens = []
+        for index, chunk in enumerate(chunks):
+            try:
+                offset = float(chunk.get("o") or 0)
+                next_offset = float(chunks[index + 1].get("o") or 0) if index + 1 < len(chunks) else line_end - line_start
+            except (TypeError, ValueError):
+                continue
+            tokens.append((str(chunk.get("c") or ""), line_start + offset, line_start + max(offset, next_offset)))
+        words = join_timed_tokens(tokens)
+        if not words:
+            continue
+        text = _text(item.get("x")) or " ".join(word["text"] for word in words)
+        if _CREDIT_RE.match(text):
+            continue
+        lines.append({"start": round(line_start, 3), "end": round(max(line_start, line_end), 3), "text": text, "words": words})
+    return lines
+
+
+def fetch_musixmatch_richsync(clean_title, clean_artist, duration=None, timeout=4.0):
+    """Word-timed lyrics from Musixmatch for this exact song, or ``None``."""
+    title = _text(clean_title)
+    artist = _text(clean_artist)
+    if not title:
+        return None
+    key = (_match_text(title), _match_text(artist))
+    with _MXM_LOCK:
+        if key in _MXM_CACHE:
+            return _MXM_CACHE[key]
+    try:
+        params = {"q_track": title, "q_artist": artist}
+        if duration:
+            params["q_duration"] = str(int(float(duration)))
+        body = _mxm_authed("matcher.track.get", params, timeout)
+        track = (body or {}).get("track") if isinstance(body, dict) else None
+        lines = None
+        if (
+            isinstance(track, dict)
+            and track.get("has_richsync")
+            and not track.get("instrumental")
+            and _song_matches(title, artist, {"name": track.get("track_name"), "ar": [{"name": track.get("artist_name")}]})
+        ):
+            lengths = {"commontrack_id": track.get("commontrack_id")}
+            if track.get("track_length"):
+                lengths["f_richsync_length"] = track.get("track_length")
+            rich = _mxm_authed("track.richsync.get", lengths, timeout)
+            richsync = (rich or {}).get("richsync") if isinstance(rich, dict) else None
+            lines = parse_richsync((richsync or {}).get("richsync_body")) or None
+    except Exception:
+        return None  # network trouble: don't remember a miss
+    with _MXM_LOCK:
+        if len(_MXM_CACHE) >= _MXM_CACHE_MAX:
+            _MXM_CACHE.pop(next(iter(_MXM_CACHE)))
+        _MXM_CACHE[key] = lines
+    return lines
