@@ -65,6 +65,8 @@ export function toTrack(item) {
     duration: toSeconds(item.duration),
     source: item.source || 'youtube',
     ...(item.stream ? { stream: item.stream } : {}),
+    // Playlist rows only: the row's own id, for reorder and remove.
+    ...(item.setVideoId ? { setVideoId: String(item.setVideoId) } : {}),
   };
 }
 

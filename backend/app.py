@@ -121,7 +121,11 @@ REMOTE_TOKEN_PATHS = {'/api/remote/state', '/api/remote/command', '/api/remote/c
                       '/api/stats/recent-history', '/api/playlists/recent',
                       # Wrapped on the phone, and songs played on the phone count.
                       '/api/stats/wrapped', '/api/stats/wrapped/art',
-                      '/api/track/listen', '/api/track/listen/progress'}
+                      '/api/track/listen', '/api/track/listen/progress',
+                      # ...and files songs it finds into playlists. Renaming and
+                      # deleting playlists stay on the computer.
+                      '/api/playlist/add-track', '/api/playlist/remove-track',
+                      '/api/playlist/move-track', '/api/playlist/create'}
 # Offline downloads and library health are phone features too, so they join
 # the paired-device surface instead of being locked to the desktop.
 REMOTE_TOKEN_PREFIXES = ('/api/proxy/', '/api/stream-cache/', '/api/tracks/',
@@ -200,7 +204,7 @@ REMOTE_COMMAND_ID = 0
 REMOTE_COMMAND_TTL = 60
 REMOTE_ACTIONS = {"toggle_play", "set_playing", "previous", "next", "seek",
                   "set_volume", "toggle_shuffle", "toggle_repeat", "play_track",
-                  "queue_track", "queue_remove", "queue_move", "queue_clear"}
+                  "queue_track", "play_next", "queue_remove", "queue_move", "queue_clear"}
 
 
 def prune_remote_commands(now=None):
@@ -1725,6 +1729,8 @@ def create_playlist():
     body = request.get_json(silent=True) or {}
     try:
         playlist_id = require_yt().create_playlist(clean(body.get("title")), clean(body.get("description")))
+        with PHONE_CACHE_LOCK:
+            PHONE_CACHE.pop('playlists', None)
         return jsonify({"ok": True, "id": playlist_id}), 201
     except Exception as exc:
         return api_error(exc, 400)
@@ -1759,8 +1765,18 @@ def add_track():
     if not valid_playlist_id(playlist_id) or not valid_video_id(video_id):
         return jsonify({"error": "Invalid playlist id or video id", "ok": False}), 400
     try:
-        require_yt().add_playlist_items(playlist_id, [video_id])
-        return jsonify({"ok": True})
+        result = require_yt().add_playlist_items(playlist_id, [video_id],
+                                                 duplicates=bool(body.get("allow_duplicate")))
+        status = str(result.get("status", "")) if isinstance(result, dict) else str(result or "")
+        if "SUCCEEDED" not in status:
+            # YouTube refuses a song the playlist already has unless told to keep duplicates.
+            playlist_changed(playlist_id, video_id, True)
+            return jsonify({"error": "That song is already in this playlist", "ok": False,
+                            "duplicate": True}), 409
+        playlist_changed(playlist_id, video_id, True)
+        added = next((item for item in (result.get("playlistEditResults") or []) if isinstance(item, dict)), {}) \
+            if isinstance(result, dict) else {}
+        return jsonify({"ok": True, "setVideoId": clean(added.get("setVideoId")) or None})
     except Exception as exc:
         return api_error(exc, 400)
 
@@ -1774,17 +1790,78 @@ def remove_track():
         client = require_yt()
         # ytmusicapi's remove_playlist_items only accepts items carrying both
         # videoId and setVideoId; a bare video id is silently filtered out and
-        # the call raises. Resolve setVideoId from the playlist's own track
-        # list so the frontend contract (playlist_id + video_id) stays intact.
-        data = client.get_playlist(playlist_id, limit=None) or {}
-        set_video_id = None
-        for item in (data.get("tracks") or []):
-            if isinstance(item, dict) and clean(item.get("videoId")) == video_id:
-                set_video_id = clean(item.get("setVideoId"))
-                break
+        # the call raises. Use the row's own setVideoId when the page sent it
+        # (it tells duplicates apart), else resolve it from the playlist.
+        set_video_id = clean(body.get("set_video_id"))
+        if not valid_set_video_id(set_video_id):
+            items = playlist_items(client, playlist_id)
+            set_video_id = next((sid for vid, sid in items if vid == video_id), None)
         if not set_video_id:
             return jsonify({"error": "Track not found in playlist", "ok": False}), 404
         client.remove_playlist_items(playlist_id, [{"videoId": video_id, "setVideoId": set_video_id}])
+        playlist_changed(playlist_id, video_id, False)
+        return jsonify({"ok": True})
+    except Exception as exc:
+        return api_error(exc, 400)
+
+
+def valid_set_video_id(value):
+    return bool(value) and bool(re.fullmatch(r"[A-Za-z0-9_-]{8,64}", value))
+
+
+def playlist_items(client, playlist_id):
+    """(videoId, setVideoId) for every row of a playlist, in order."""
+    data = client.get_playlist(playlist_id, limit=None) or {}
+    return [(clean(item.get("videoId")), clean(item.get("setVideoId")))
+            for item in (data.get("tracks") or [])
+            if isinstance(item, dict) and item.get("setVideoId")]
+
+
+def playlist_changed(playlist_id, video_id=None, present=None):
+    """Drop stale cached reads after an edit so the next open shows it."""
+    with PHONE_CACHE_LOCK:
+        PHONE_CACHE.pop('playlist:' + playlist_id, None)
+        PHONE_CACHE.pop('playlists', None)
+    if video_id and present is not None:
+        cached = PLAYLIST_MEMBERSHIP_CACHE.get(video_id)
+        if cached:
+            cached[1][playlist_id] = present
+
+
+@app.post("/api/playlist/move-track")
+def move_track():
+    """Move one playlist row to just before another row, or to the end.
+
+    Rows are named by setVideoId when the page has it; a bare video id is
+    resolved from the playlist (first match).
+    """
+    body = request.get_json(silent=True) or {}
+    playlist_id = clean(body.get("playlist_id"))
+    if not valid_playlist_id(playlist_id) or playlist_id == "LM":
+        return jsonify({"error": "Invalid playlist id", "ok": False}), 400
+    set_video_id = clean(body.get("set_video_id"))
+    before_set = clean(body.get("before_set_video_id"))
+    video_id, before_video = clean(body.get("video_id")), clean(body.get("before_video_id"))
+    if not valid_set_video_id(set_video_id) and not valid_video_id(video_id):
+        return jsonify({"error": "Say which song to move", "ok": False}), 400
+    try:
+        client = require_yt()
+        needs_lookup = (not valid_set_video_id(set_video_id)
+                        or (not valid_set_video_id(before_set) and before_video))
+        if needs_lookup:
+            items = playlist_items(client, playlist_id)
+            if not valid_set_video_id(set_video_id):
+                set_video_id = next((sid for vid, sid in items if vid == video_id), None)
+            if not valid_set_video_id(before_set) and before_video:
+                before_set = next((sid for vid, sid in items if vid == before_video and sid != set_video_id), None)
+        if not set_video_id:
+            return jsonify({"error": "Track not found in playlist", "ok": False}), 404
+        if before_set and not valid_set_video_id(before_set):
+            before_set = None
+        if before_set == set_video_id:
+            return jsonify({"ok": True})
+        client.edit_playlist(playlist_id, moveItem=(set_video_id, before_set) if before_set else set_video_id)
+        playlist_changed(playlist_id)
         return jsonify({"ok": True})
     except Exception as exc:
         return api_error(exc, 400)
@@ -1939,6 +2016,9 @@ def track_data(track):
         "album": album_name,
         "albumId": album_id,
         "canvas": art["canvas"] if art else None,
+        # Playlist rows carry their own item id; reorder and remove need it to
+        # tell duplicate songs apart.
+        **({"setVideoId": clean(track.get("setVideoId"))} if track.get("setVideoId") else {}),
     }
 
 def session_state():

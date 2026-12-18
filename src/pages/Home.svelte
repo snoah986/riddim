@@ -308,7 +308,7 @@
           playing={current()?.videoId === t.videoId && player.playing}
           onopen={() => playQueue(state.recent.items, i)}
           onplay={() => playQueue(state.recent.items, i)}
-          menu={() => trackMenu(t)} />
+          track={t} menu={() => trackMenu(t)} />
       {/each}
     </Shelf>
   {/if}
@@ -344,7 +344,7 @@
           playing={current()?.videoId === t.videoId && player.playing}
           onopen={() => playQueue(state.forgotten.items, i)}
           onplay={() => playQueue(state.forgotten.items, i)}
-          menu={() => trackMenu(t)} />
+          track={t} menu={() => trackMenu(t)} />
       {/each}
     </Shelf>
   {/if}
@@ -365,7 +365,7 @@
           playing={current()?.videoId === t.videoId && player.playing}
           onopen={() => playQueue(state.discover.items, i)}
           onplay={() => playQueue(state.discover.items, i)}
-          menu={() => trackMenu(t)} />
+          track={t} menu={() => trackMenu(t)} />
       {/each}
     </Shelf>
   {/if}
@@ -386,7 +386,7 @@
         {#if item.kind === 'song'}
           <MediaCard title={item.title} subtitle={item.subtitle} image={item.image}
             onopen={() => playReleaseSong(item)} onplay={() => playReleaseSong(item)}
-            menu={() => trackMenu(item.track)} />
+            track={item.track} menu={() => trackMenu(item.track)} />
         {:else if item.kind === 'album'}
           <MediaCard title={item.title} subtitle={item.subtitle} image={item.image}
             onopen={() => openAlbum({ id: item.id, title: item.title, artist: item.subtitle })}

@@ -1,10 +1,12 @@
 <script>
   // One song row: cover, title, source tag, artist and marks; optional
-  // download and add-to-queue buttons. Long press opens the song menu.
+  // download and add buttons. The add button opens the quick-add sheet (play
+  // next, queue, playlists); long press opens the song menu.
   import Icon from '../../components/Icon.svelte';
-  import { S, showToast, send, openSheetFor, playFromRow, rememberSource } from '../lib/app.svelte.js';
+  import { S, showToast, openSheetFor, playFromRow, rememberSource } from '../lib/app.svelte.js';
   import { queueAdd } from '../lib/downloads.svelte.js';
   import { longpress } from '../lib/actions.js';
+  import { openAddSheet } from '../lib/playlists.svelte.js';
 
   /** @type {{ item: any, list?: any[], download?: boolean, saved?: boolean, offline?: boolean, onplay?: (item:any)=>void, sub?: string }} */
   let { item, list = [], download = false, saved = false, offline = false, onplay = undefined, sub = undefined } = $props();
@@ -21,11 +23,6 @@
   function play() {
     if (missing) { showToast('Not available on SoundCloud'); return; }
     if (onplay) onplay(item); else playFromRow(item, list);
-  }
-  async function addToQueue() {
-    S.queueAdded = [...S.queueAdded, id];
-    await send('queue_track', item, false);
-    showToast('Added to queue');
   }
   async function save() {
     busy = true;
@@ -51,8 +48,8 @@
     </button>
   {/if}
   {#if !offline && item.source !== 'soundcloud' && S.token}
-    <button class="act" class:on={queued} onclick={addToQueue} aria-label="Add to queue" data-no-longpress>
-      <Icon name={queued ? 'check' : 'plus'} size={19} />
+    <button class="act" class:on={queued} onclick={() => openAddSheet(item)} aria-label="Add to playlist or queue" data-no-longpress>
+      <Icon name={queued ? 'check' : 'listAdd'} size={20} />
     </button>
   {/if}
 </div>

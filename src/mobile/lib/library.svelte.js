@@ -64,7 +64,7 @@ export async function openPlaylist(id, title) {
   try {
     const data = await request('/api/playlist/' + encodeURIComponent(id));
     const tracks = (data.tracks || []).filter((track) => track && (track.videoId || track.id));
-    const next = { id, title: data.title || S.playlist?.title || 'Playlist', tracks, offline: false, status: 'done' };
+    const next = { id, title: data.title || S.playlist?.title || 'Playlist', tracks, offline: false, status: 'done', owned: !!data.owned && id !== 'LM' && !String(id).startsWith('auto-') };
     await cachePut('playlist:' + id, { id, title: next.title, tracks });
     if (S.drawer === 'playlist' && S.playlist?.id === id) S.playlist = next;
   } catch {
