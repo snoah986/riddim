@@ -8,6 +8,7 @@
   import { extractPalette } from '../lib/color/palette.js';
   import { openPlaylistPicker } from '../lib/stores/library.svelte.js';
   import { addToQueue } from '../lib/stores/player.svelte.js';
+  import { trackMenu } from '../lib/menus.js';
 
   let {
     title = '', subtitle = '', image = null, round = false, wide = false,
@@ -58,10 +59,14 @@
   }
   function key(e) {
     if (e.key === 'Enter') { clearTimeout(clickTimer); clickTimer = null; onopen ? onopen() : onplay?.(); }
-    else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { if (menu) openMenu(e, menu()); }
+    else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) context(e);
     else if (e.key === ' ' && onplay) { e.preventDefault(); onplay(); }
   }
-  function context(e) { if (menu) openMenu(e, menu()); }
+  // A song card always gets the song menu, even where the page gave none.
+  function context(e) {
+    if (menu) openMenu(e, menu());
+    else if (track) openMenu(e, trackMenu(track));
+  }
 </script>
 
 <div

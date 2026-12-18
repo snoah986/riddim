@@ -1167,6 +1167,43 @@ def init_stats_db():
             if column not in listen_columns:
                 db.execute(f"ALTER TABLE listens ADD COLUMN {column} {definition}")
         backfill_listens(db)
+        # Colours per song live in their own table. They used to be saved on a
+        # listen row, and a song whose colours arrived before its first listen
+        # got a fake "Unknown title / Unknown artist" listen. Move those
+        # colours over, drop the fake rows and put real names on old ones.
+        db.execute("""CREATE TABLE IF NOT EXISTS track_palettes (
+            video_id TEXT PRIMARY KEY,
+            palette_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )""")
+        repair_placeholder_listens(db)
+
+PLACEHOLDER_TITLE, PLACEHOLDER_ARTIST = "Unknown title", "Unknown artist"
+
+
+def repair_placeholder_listens(db):
+    db.execute("""INSERT OR IGNORE INTO track_palettes (video_id, palette_json, updated_at)
+        SELECT video_id, palette_json, played_at_timestamp FROM listens
+        WHERE palette_json IS NOT NULL AND video_id != '' ORDER BY id DESC""")
+    db.execute("""DELETE FROM listens WHERE title = ? AND artist = ?
+        AND listen_duration_seconds = 0 AND completed = 0 AND skipped = 0""",
+               (PLACEHOLDER_TITLE, PLACEHOLDER_ARTIST))
+    fill_placeholder_names(db)
+
+
+def fill_placeholder_names(db, video_id=None):
+    """Give listen rows stored with a stand-in name the real one, when another
+    row of the same song knows it."""
+    where = "AND l.video_id = ?" if video_id else ""
+    args = (video_id,) if video_id else ()
+    for column, placeholder in (("artist", PLACEHOLDER_ARTIST), ("title", PLACEHOLDER_TITLE)):
+        db.execute(f"""UPDATE listens AS l SET {column} = (
+                SELECT r.{column} FROM listens r WHERE r.video_id = l.video_id
+                AND r.{column} != ? AND TRIM(r.{column}) != '' ORDER BY r.id DESC LIMIT 1)
+            WHERE (l.{column} = ? OR TRIM(l.{column}) = '') {where} AND EXISTS (
+                SELECT 1 FROM listens r WHERE r.video_id = l.video_id
+                AND r.{column} != ? AND TRIM(r.{column}) != '')""",
+                   (placeholder, placeholder, *args, placeholder))
 
 init_stats_db()
 
@@ -2094,7 +2131,8 @@ def get_palette(video_id):
     if not valid_video_id(video_id):
         return jsonify({"error": "Invalid video id"}), 400
     with db_connection() as db:
-        row = db.execute("SELECT palette_json FROM listens WHERE video_id = ? AND palette_json IS NOT NULL ORDER BY id DESC LIMIT 1", (video_id,)).fetchone()
+        row = (db.execute("SELECT palette_json FROM track_palettes WHERE video_id = ?", (video_id,)).fetchone()
+               or db.execute("SELECT palette_json FROM listens WHERE video_id = ? AND palette_json IS NOT NULL ORDER BY id DESC LIMIT 1", (video_id,)).fetchone())
     if not row:
         return jsonify({"palette": None})
     try:
@@ -2117,14 +2155,11 @@ def save_palette(video_id):
     if not palette.get("accent") or not palette.get("ambient"):
         return jsonify({"error": "Palette needs accent and ambient colors"}), 400
     with db_connection() as db:
-        row = db.execute("SELECT id FROM listens WHERE video_id = ? ORDER BY id DESC LIMIT 1", (video_id,)).fetchone()
-        if row:
-            db.execute("UPDATE listens SET palette_json = ? WHERE id = ?", (json.dumps(palette), row["id"]))
-        else:
-            db.execute("""INSERT INTO listens
-                (video_id, title, artist, album, thumbnail_url, played_at_timestamp, listen_duration_seconds, palette_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", (video_id, "Unknown title", "Unknown artist", "", None,
-                                                        datetime.now(timezone.utc).isoformat(), 0, json.dumps(palette)))
+        # Never invent a listen here: colours are saved the moment a song
+        # starts, long before it counts as played.
+        db.execute("""INSERT INTO track_palettes (video_id, palette_json, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(video_id) DO UPDATE SET palette_json = excluded.palette_json, updated_at = excluded.updated_at""",
+                   (video_id, json.dumps(palette), datetime.now(timezone.utc).isoformat()))
     return jsonify({"ok": True, "video_id": video_id, "palette": palette}), 201
 
 
@@ -3522,6 +3557,8 @@ def record_listen():
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'youtube', ?)""", (
             video_id, title, artist, album, body.get("thumbnail_url"),
             datetime.now(timezone.utc).isoformat(), duration, canonical, video_id))
+        if artist != PLACEHOLDER_ARTIST or title != PLACEHOLDER_TITLE:
+            fill_placeholder_names(db, video_id)
     return jsonify({"ok": True, "canonical_id": canonical}), 201
 
 

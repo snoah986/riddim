@@ -156,8 +156,12 @@ def build_recap(rows, previous_rows, first_heard, period, offset, start, end, ha
         song = songs.setdefault(key, {"row": row, "plays": 0, "seconds": 0})
         song["plays"] += 1
         song["seconds"] += seconds
+        if (song["row"]["artist"] or "").strip() in ("", "Unknown artist"):
+            song["row"] = row
 
-        name = (row["artist"] or "").strip() or "Unknown artist"
+        name = (row["artist"] or "").strip()
+        if not name or name == "Unknown artist":
+            continue  # a listen saved without its artist must not top the chart
         artist = artists.setdefault(name, {"artist": name, "plays": 0, "seconds": 0, "tracks": Counter(), "rows": {}})
         artist["plays"] += 1
         artist["seconds"] += seconds

@@ -10,6 +10,7 @@
   } from '../lib/stores/party.svelte.js';
   import { startPhone, phone } from '../lib/stores/phone.svelte.js';
   import { art } from '../lib/format.js';
+  import { songMenu } from '../lib/songMenu.js';
   import { toast } from '../lib/stores/ui.svelte.js';
 
   // Rules for a new room (the backend's defaults, editable before starting).
@@ -149,7 +150,7 @@
         {#if s.queue.length}
           <ol class="queue">
             {#each s.queue as e, i (e.videoId + e.requested_by)}
-              <li>
+              <li use:songMenu={e}>
                 <span class="n tnum">{i + 1}</span>
                 <span class="art">{#if e.thumbnail}<img src={art(e.thumbnail, 96)} alt="" loading="lazy" />{/if}</span>
                 <div class="meta"><strong class="ellipsis">{e.title}</strong><span class="ellipsis">{e.artist} · <b>{e.requested_by}</b></span></div>

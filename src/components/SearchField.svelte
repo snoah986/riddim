@@ -4,6 +4,7 @@
   import { ui, go } from '../lib/stores/ui.svelte.js';
   import { playTrack } from '../lib/stores/player.svelte.js';
   import { art } from '../lib/format.js';
+  import { songMenu } from '../lib/songMenu.js';
 
   let input = $state();
   let focused = $state(false);
@@ -89,7 +90,7 @@
       {:else}
         <div class="head"><span>Quick play</span></div>
         {#each quick as t, i (t.videoId)}
-          <div class="opt track" class:active={i === active} role="option" aria-selected={i === active} tabindex="-1"
+          <div class="opt track" class:active={i === active} role="option" aria-selected={i === active} tabindex="-1" use:songMenu={t}
                onmousedown={(e) => e.preventDefault()} onclick={() => choose({ kind: 'track', t })} onkeydown={() => {}}>
             {#if t.thumbnail}<img src={art(t.thumbnail, 96)} alt="" />{/if}
             <span class="meta"><span class="ellipsis">{t.title}</span><small class="ellipsis">{t.artist}</small></span>

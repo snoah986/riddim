@@ -146,7 +146,7 @@
         {#each section.items as t (t.videoId)}
           <MediaCard title={t.title} subtitle={t.artist} image={t.thumbnail} playing={isPlaying(t)}
             onopen={() => playSong(section.items, t)} onplay={() => playSong(section.items, t)}
-            menu={() => trackMenu(t)} />
+            track={t} menu={() => trackMenu(t)} />
         {/each}
       </Shelf>
     {:else if section.kind === 'cards'}
@@ -155,7 +155,7 @@
           {#if item.kind === 'song'}
             <MediaCard title={item.title} subtitle={item.subtitle} image={item.image} playing={isPlaying(item.track)}
               onopen={() => playSong(section.songs, item.track)} onplay={() => playSong(section.songs, item.track)}
-              menu={() => trackMenu(item.track)} />
+              track={item.track} menu={() => trackMenu(item.track)} />
           {:else if item.kind === 'album'}
             <MediaCard title={item.title} subtitle={item.subtitle} image={item.image}
               onopen={() => openAlbum({ id: item.id, title: item.title, artist: item.subtitle })}

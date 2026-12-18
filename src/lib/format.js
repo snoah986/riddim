@@ -49,6 +49,22 @@ export function bytes(n) {
   return `${(v / 1024 ** 3).toFixed(2)} GB`;
 }
 
+// Artist names arrive as a string, an { name } object, an artists list or an
+// uploader field depending on the source; take the first real name.
+function artistName(item) {
+  const text = (v) => {
+    const t = (typeof v === 'string' ? v : (v && typeof v === 'object' ? (v.name || v.text || '') : '')).trim();
+    return /^unknown( artist)?$/i.test(t) ? '' : t;
+  };
+  const listed = Array.isArray(item.artists) ? item.artists.map(text).filter(Boolean).join(', ') : text(item.artists);
+  return text(item.artist) || listed || text(item.author) || text(item.channel) || text(item.uploader) || text(item.user?.username);
+}
+function artistIdOf(item) {
+  if (item.artistId) return item.artistId;
+  const first = Array.isArray(item.artists) ? item.artists.find((a) => a && a.id) : null;
+  return first?.id || item.artist?.id || null;
+}
+
 /** Normalise any song-shaped payload from the backend into one track object. */
 export function toTrack(item) {
   if (!item) return null;
@@ -57,8 +73,8 @@ export function toTrack(item) {
   return {
     videoId: String(videoId),
     title: item.title,
-    artist: item.artist || '',
-    artistId: item.artistId || null,
+    artist: artistName(item),
+    artistId: artistIdOf(item),
     album: item.album || '',
     albumId: item.albumId || null,
     thumbnail: item.thumbnail || item.artwork || null,
