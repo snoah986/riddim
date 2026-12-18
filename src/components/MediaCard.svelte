@@ -9,6 +9,7 @@
   import { openPlaylistPicker } from '../lib/stores/library.svelte.js';
   import { addToQueue } from '../lib/stores/player.svelte.js';
   import { trackMenu } from '../lib/menus.js';
+  import { warmOnHover } from '../lib/warm.js';
 
   let {
     title = '', subtitle = '', image = null, round = false, wide = false,
@@ -67,6 +68,7 @@
     if (menu) openMenu(e, menu());
     else if (track) openMenu(e, trackMenu(track));
   }
+  const hover = warmOnHover(() => track);
 </script>
 
 <div
@@ -78,7 +80,8 @@
   style:--card-rgb={tint || 'var(--accent-rgb)'}
   onclick={open}
   ondblclick={dbl}
-  onpointerenter={ensureTint}
+  onpointerenter={() => { ensureTint(); if (track) hover.enter(); }}
+  onpointerleave={hover.leave}
   onkeydown={key}
   oncontextmenu={context}
 >

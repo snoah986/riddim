@@ -1,4 +1,5 @@
 <script>
+  import { warmOnHover } from '../lib/warm.js';
   import Icon from './Icon.svelte';
   import { player, current, togglePlay, addToQueue, playNext } from '../lib/stores/player.svelte.js';
   import { openPlaylistPicker } from '../lib/stores/library.svelte.js';
@@ -39,6 +40,7 @@
     e?.stopPropagation();
     if (isCurrent) togglePlay(); else onplay?.();
   }
+  const hover = warmOnHover(() => track);
 </script>
 
 <div
@@ -49,6 +51,9 @@
   tabindex="0"
   aria-label="{track.title}, {track.artist}{isCurrent ? ', playing' : ''}"
   ondblclick={() => onplay?.()}
+  onpointerenter={hover.enter}
+  onpointerleave={hover.leave}
+  onfocus={hover.enter}
   onkeydown={onKey}
   oncontextmenu={(e) => openMenu(e, items())}
 >

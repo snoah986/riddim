@@ -1,7 +1,7 @@
 // Search: YouTube by default, SoundCloud on the switch. The source and the
 // last results stay while the user moves between tabs.
 
-import { S, searchSongs, rememberSource, setSearchSource, idbAll } from './app.svelte.js';
+import { S, searchSongs, rememberSource, setSearchSource, idbAll, warmOnDesktop } from './app.svelte.js';
 
 export const Q = $state({ query: '', results: [], status: 'idle', source: '', note: '', saved: [] });
 let searchRequest = 0;
@@ -31,6 +31,7 @@ export async function runSearch(query) {
     songs = songs.slice(0, 20);
     if (id !== searchRequest || source !== S.searchSource) return;
     songs.forEach(rememberSource);
+    warmOnDesktop(songs.slice(0, 3));
     Q.saved = (await idbAll('tracks').catch(() => [])).map((item) => item.id);
     Q.results = songs;
     Q.status = 'done';

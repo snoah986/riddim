@@ -4,6 +4,7 @@
 // just because one service is having a bad moment.
 import { api } from '../api.js';
 import { toTrack } from '../format.js';
+import { warm } from '../warm.js';
 
 const RECENT_KEY = 'riddim.recentSearches';
 const SOURCE_KEY = 'riddim.searchSource';
@@ -80,6 +81,16 @@ async function soundcloud(q, signal) {
   return { songs: (sc?.songs || []).map(toTrack).filter(Boolean), stale: !!sc?.stale };
 }
 
+// Once the results stop changing, get the top songs ready to play.
+let warmTimer = null;
+function warmTop(q, data) {
+  clearTimeout(warmTimer);
+  const top = (data?.top?.type === 'song' ? [toTrack(data.top)] : []).concat(data?.songs || []);
+  const ids = new Set();
+  const unique = top.filter((t) => t && !ids.has(t.videoId) && ids.add(t.videoId));
+  warmTimer = setTimeout(() => { if (search.query.trim() === q) warm(unique.slice(0, 3)); }, 700);
+}
+
 async function run() {
   const q = search.query.trim();
   if (!q) return;
@@ -104,6 +115,7 @@ async function run() {
       const data = await fetchFrom(wanted);
       if (signal.aborted) return;
       show(wanted, data);
+      warmTop(q, data);
       if (data.stale) search.note = `${label(wanted)} isn’t answering, so these are your last results for this search.`;
       return;
     } catch (err) {

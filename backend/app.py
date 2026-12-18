@@ -118,6 +118,8 @@ REMOTE_TOKEN_PATHS = {'/api/remote/state', '/api/remote/command', '/api/remote/c
                       '/api/remote/wait',
                       # A paired phone on the tunnel searches and reads lyrics too.
                       '/api/search', '/api/lyrics', '/api/karaoke-lyrics',
+                      # ...and asks the player to get likely next songs ready.
+                      '/api/stream/warm',
                       # The phone's endless Home feed and its mixes.
                       '/api/home/feed', '/api/home/recommendations', '/api/discover/artists',
                       # ...and its "Jump back in" row.
@@ -6152,25 +6154,104 @@ def resolve_stream_url(video_id, quality="high"):
     return None, None
 
 
+_stream_resolve_locks = defaultdict(threading.Lock)
+
+
+def _fresh_stream_hit(video_id):
+    with audio_stream_cache_lock:
+        hit = audio_stream_cache.get(video_id)
+        if hit and time.time() - hit["timestamp"] < AUDIO_STREAM_TTL:
+            return hit
+        if hit:
+            audio_stream_cache.pop(video_id, None)
+    return None
+
+
 def _cached_stream_url(video_id, quality):
     """Resolve through one cache shared by /api/stream and /api/proxy.
 
     The proxy used to re-extract the stream on every Range request, so seeking
     cost a full yt-dlp pass and a transient extraction error stopped playback
-    mid-track.
+    mid-track. One lock per song: a click that lands while a warm-up for the
+    same song is running waits for that answer instead of starting over.
     """
-    now = time.time()
-    with audio_stream_cache_lock:
-        hit = audio_stream_cache.get(video_id)
-        if hit and now - hit["timestamp"] < AUDIO_STREAM_TTL:
-            return hit["url"], hit.get("title")
+    hit = _fresh_stream_hit(video_id)
+    if hit:
+        return hit["url"], hit.get("title")
+    with _stream_resolve_locks[video_id]:
+        hit = _fresh_stream_hit(video_id)
         if hit:
-            audio_stream_cache.pop(video_id, None)
-    url, title = resolve_stream_url(video_id, quality)
-    if url:
-        with audio_stream_cache_lock:
-            audio_stream_cache[video_id] = {"url": url, "title": title, "timestamp": time.time()}
-    return url, title
+            return hit["url"], hit.get("title")
+        url, title = resolve_stream_url(video_id, quality)
+        if url:
+            with audio_stream_cache_lock:
+                audio_stream_cache[video_id] = {"url": url, "title": title, "timestamp": time.time()}
+        return url, title
+
+
+# ---- warm-up: resolve songs before they are clicked -------------------------
+# Finding a song's stream (one yt-dlp pass) is almost all of the wait between
+# a click and sound. The apps ask for songs the user is likely to play next
+# (the one under the pointer, the top search results, the next in the queue)
+# and this resolves them in the background, so the click finds them ready.
+_warm_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="stream-warm")
+_warm_inflight = set()
+_warm_lock = threading.Lock()
+WARM_MAX_IDS = 8
+
+
+def warm_stream(video_id):
+    """Queue one song for background resolution. Returns True when queued."""
+    vid = clean(video_id)
+    if not valid_video_id(vid) or _known_unavailable(vid):
+        return False
+    if cached_audio(vid) is not None or _fresh_stream_hit(vid):
+        return False
+    with _warm_lock:
+        if vid in _warm_inflight or len(_warm_inflight) >= 16:
+            return False
+        _warm_inflight.add(vid)
+
+    def work():
+        try:
+            _cached_stream_url(vid, SETTINGS.get("quality", "high"))
+        except Exception as exc:
+            print(f"Warm-up failed for {vid}: {exc}", flush=True)
+        finally:
+            with _warm_lock:
+                _warm_inflight.discard(vid)
+
+    _warm_pool.submit(work)
+    return True
+
+
+@app.post("/api/stream/warm")
+@rate_limit("stream-warm", 40, 10)
+def stream_warm():
+    body = request.get_json(silent=True) or {}
+    ids = body.get("ids") if isinstance(body.get("ids"), list) else []
+    queued = [vid for vid in ids[:WARM_MAX_IDS] if isinstance(vid, str) and warm_stream(vid)]
+    return jsonify({"queued": queued})
+
+
+def warm_up_engine():
+    """At launch: load yt-dlp and its challenge solver, then resolve the songs
+    played most recently, so the first click after opening is quick too."""
+    try:
+        import yt_dlp  # noqa: F401  (the import alone takes about a second)
+        with db_connection() as db:
+            rows = db.execute("""SELECT video_id FROM listens WHERE video_id != ''
+                ORDER BY datetime(played_at_timestamp) DESC, id DESC LIMIT 12""").fetchall()
+        seen = []
+        for row in rows:
+            if row["video_id"] not in seen:
+                seen.append(row["video_id"])
+        for vid in seen[:3]:
+            warm_stream(vid)
+    except Exception as exc:
+        print(f"Engine warm-up skipped: {exc}", flush=True)
+    finally:
+        close_thread_db_connection()
 
 
 def _forget_stream_url(video_id):
@@ -6923,6 +7004,7 @@ if __name__ == "__main__":
             print("Phone control restored", flush=True)
         except Exception as exc:
             print(f"Could not restore phone control: {exc}", flush=True)
+    threading.Thread(target=warm_up_engine, daemon=True, name="engine-warm").start()
     try:
         app.run(host=host, port=port, debug=False)
     finally:
