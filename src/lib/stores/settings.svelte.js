@@ -30,7 +30,9 @@ export const prefs = $state({
   living: saved.living ?? false,
   pulse: saved.pulse ?? true,
   videoBackdrop: saved.videoBackdrop ?? true,
-  closeToTray: saved.closeToTray ?? true,
+  // X quits by default. New key so an old saved "on" from when hiding was the
+  // default doesn't carry over; turn it on in Settings › Window to keep playing.
+  keepInTray: saved.keepInTray ?? false,
 });
 
 function save() { try { localStorage.setItem(KEY, JSON.stringify(prefs)); } catch { /* ignore */ } }
@@ -46,7 +48,7 @@ export function setPref(key, value) {
   prefs[key] = value;
   save();
   apply();
-  if (key === 'closeToTray') syncCloseToTray();
+  if (key === 'keepInTray') syncCloseToTray();
 }
 
 const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -55,7 +57,7 @@ async function syncCloseToTray() {
   if (!isTauri) return;
   try {
     const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('set_close_to_tray', { enabled: prefs.closeToTray });
+    await invoke('set_close_to_tray', { enabled: prefs.keepInTray });
   } catch { /* older shell */ }
 }
 

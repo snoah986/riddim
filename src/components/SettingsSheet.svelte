@@ -176,8 +176,8 @@
       {:else if settingsUi.tab === 'window'}
         <h3>Window</h3>
         <div class="item">
-          <div><strong>Close to tray</strong><small>Closing the window keeps music playing in the system tray.</small></div>
-          {@render toggle(prefs.closeToTray, (v) => setPref('closeToTray', v), 'Close to tray')}
+          <div><strong>Keep playing in the tray</strong><small>Off: closing the window quits Riddim. On: it keeps playing in the system tray; quit from the tray icon.</small></div>
+          {@render toggle(prefs.keepInTray, (v) => setPref('keepInTray', v), 'Keep playing in the tray when closed')}
         </div>
         <div class="item">
           <div><strong>Start with Windows</strong><small>{isTauri ? 'Riddim starts quietly in the tray when you sign in.' : 'Available in the desktop app.'}</small></div>
