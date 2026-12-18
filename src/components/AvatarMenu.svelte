@@ -30,6 +30,7 @@
         <small>{session.authenticated ? 'Connected to YouTube' : 'YouTube not connected'}</small>
       </div>
       <button role="menuitem" onclick={() => { go('profile'); close(); }}><Icon name="user" size={18} />Profile</button>
+      <button role="menuitem" onclick={() => { go('wrapped'); close(); }}><Icon name="wrapped" size={18} />Your Wrapped</button>
       <button role="menuitemcheckbox" aria-checked={party.enabled} onclick={() => { setPartyMode(!party.enabled); close(); }}>
         <Icon name="party" size={18} />Party mode
         <span class="mini-switch" class:on={party.enabled} aria-hidden="true"><span></span></span>

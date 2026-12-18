@@ -41,7 +41,7 @@
 
 <header class="m-head">
   <div><small>{hello}</small><h1>Riddim</h1></div>
-  <div class="m-actions"><button class="round" onclick={openPairing} aria-label="Pairing code"><Icon name="qr" size={20} /></button></div>
+  <div class="m-actions"><button class="round" onclick={() => (S.drawer = 'wrapped')} aria-label="Your Wrapped"><Icon name="wrapped" size={20} /></button><button class="round" onclick={openPairing} aria-label="Pairing code"><Icon name="qr" size={20} /></button></div>
 </header>
 <div class="m-scroll body">
   <button class="search glass" onclick={() => showScreen('search')}><Icon name="search" size={19} /><span>Songs, artists, moods</span></button>

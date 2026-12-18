@@ -16,9 +16,11 @@
   import Offline from './screens/Offline.svelte';
   import Party from './screens/Party.svelte';
   import PlaylistView from './screens/PlaylistView.svelte';
+  import Wrapped from './screens/Wrapped.svelte';
+  import { startListenLog } from './lib/listens.js';
   import { S, start } from './lib/app.svelte.js';
 
-  onMount(start);
+  onMount(() => { startListenLog(); return start(); });
 
   // Page-level native feel: no long-press menus or drag ghosts on chrome.
   function noMenu(event) {
@@ -50,6 +52,7 @@
       </section>
     {/key}
     {#if S.drawer === 'playlist'}<PlaylistView />{/if}
+    {#if S.drawer === 'wrapped'}<Wrapped />{/if}
   </main>
   <MiniPlayer />
   <TabBar />

@@ -87,6 +87,8 @@ export const api = {
   stream: (id, signal) => get(`/api/stream/${encodeURIComponent(id)}`, null, { signal, timeout: 45000 }),
   rate: (videoId, rating) => post('/api/track/rate', { video_id: videoId, rating }),
   listen: (payload) => post('/api/track/listen', payload),
+  listenProgress: (payload) => post('/api/track/listen/progress', payload),
+  wrapped: (period = 'week', offset = 0) => get('/api/stats/wrapped', { period, offset }),
   getPalette: (videoId) => get(`/api/palette/${encodeURIComponent(videoId)}`),
   savePalette: (videoId, palette) => post(`/api/palette/${encodeURIComponent(videoId)}`, palette),
   liked: () => get('/api/liked'),
