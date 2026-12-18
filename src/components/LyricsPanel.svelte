@@ -1,6 +1,8 @@
 <script>
   // Lyrics with loading / empty / error states. Used by the side panel and Now Playing.
   import WordLyrics from './WordLyrics.svelte';
+  import LyricNudge from './LyricNudge.svelte';
+  import { nudgeFor } from '../lib/stores/lyricsync.svelte.js';
   import { current, engine, player, seek, togglePlay } from '../lib/stores/player.svelte.js';
   import { lyrics, ensureLyrics, retryLyrics } from '../lib/stores/lyrics.svelte.js';
 
@@ -9,10 +11,20 @@
 
   const track = $derived(current());
 
-  // Word fill follows the engine's own clock; tapping a word seeks and plays.
-  const clock = () => (Number.isFinite(engine.el?.currentTime) ? engine.el.currentTime : player.position);
+  // Word fill follows the engine's own clock, minus the time the sound takes
+  // to reach the speakers (Web Audio's buffers plus the device's own delay,
+  // which is large on Bluetooth), minus this song's nudge. Tapping a word
+  // seeks there and plays.
+  function outputDelay() {
+    const ctx = engine.ctx;
+    if (!ctx) return 0;
+    const d = (Number(ctx.baseLatency) || 0) + (Number(ctx.outputLatency) || 0);
+    return Math.max(0, Math.min(0.6, d));
+  }
+  const shift = () => outputDelay() + nudgeFor(track?.videoId);
+  const clock = () => (Number.isFinite(engine.el?.currentTime) ? engine.el.currentTime : player.position) - shift();
   function onseek(seconds) {
-    seek(seconds);
+    seek(Math.max(0, seconds + shift()));
     if (!player.playing) togglePlay();
   }
   $effect(() => { ensureLyrics(track); });
@@ -41,7 +53,10 @@
   {:else if !data || data.mode === 'none'}
     <div class="state"><p>No lyrics for this song yet.</p></div>
   {:else}
-    {#if hint}<span class="hint" title={hint === 'Estimated timing' ? 'Timing is estimated from the song’s rhythm, so it may be slightly off.' : 'These lyrics have no timing, so they don’t follow the song.'}>{hint}</span>{/if}
+    <div class="tools">
+      {#if hint}<span class="hint" title={hint === 'Estimated timing' ? 'Timing is estimated from the song’s rhythm, so it may be slightly off.' : 'These lyrics have no timing, so they don’t follow the song.'}>{hint}</span>{/if}
+      {#if data.mode === 'word' || data.mode === 'line'}<LyricNudge id={track.videoId} />{/if}
+    </div>
     <WordLyrics {data} {size} {clock} {onseek} />
   {/if}
 </div>
@@ -57,11 +72,15 @@
   .stage .loading { padding: 30% 0 0; }
   .bar { height: 22px; border-radius: 8px; display: block; }
   .stage .bar { height: 40px; }
-  .hint {
+  .tools {
     position: absolute; top: 4px; right: var(--s3); z-index: 2;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .stage .tools { top: 0; right: 0; }
+  .hint {
     font-size: 11px; font-weight: 600; letter-spacing: 0.02em;
     color: var(--text-3); padding: 3px 9px; border-radius: 999px;
     background: rgb(255 255 255 / 0.06); border: 1px solid var(--glass-line);
   }
-  .stage .hint { top: 0; right: 0; font-size: 12px; }
+  .stage .hint { font-size: 12px; }
 </style>

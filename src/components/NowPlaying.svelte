@@ -7,6 +7,7 @@
   import LyricsPanel from './LyricsPanel.svelte';
   import Theatre from './Theatre.svelte';
   import BackdropVideo from './BackdropVideo.svelte';
+  import CoverVideo from './CoverVideo.svelte';
   import QueueList from './QueueList.svelte';
   import {
     player, current, togglePlay, next, previous, toggleShuffle, cycleRepeat, toggleLike,
@@ -80,7 +81,7 @@
       {/if}
     {/key}
     <!-- The song's music video over the cover, once it's playing in step. -->
-    <BackdropVideo soft={np.layout !== 'cinematic'} />
+    <BackdropVideo dim={np.layout !== 'cinematic'} />
   {/if}
   <div class="shade"></div>
 
@@ -119,7 +120,7 @@
         <div class="art-col">
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div class="cover big" oncontextmenu={(e) => openMenu(e, trackMenu(track, { inPlayer: true }))}>
-            {#key track.videoId}<img src={art(track.thumbnail, 900)} alt="" />{/key}
+            <CoverVideo {track} size={900} />
           </div>
           <div class="meta">
             <h1 class="display ellipsis" title={track.title}>{track.title}</h1>
@@ -132,7 +133,7 @@
       <section class="centre">
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="cover huge" oncontextmenu={(e) => openMenu(e, trackMenu(track, { inPlayer: true }))}>
-          {#key track.videoId}<img src={art(track.thumbnail, 1200)} alt="" />{/key}
+          <CoverVideo {track} size={1200} />
         </div>
         <h1 class="display ellipsis">{track.title}</h1>
         <p class="ellipsis">{track.artist}</p>
@@ -236,7 +237,7 @@
   }
   .art-col { display: flex; flex-direction: column; justify-content: center; gap: var(--s5); min-width: 0; padding-bottom: 170px; }
   .lyr-col { min-height: 0; height: 100%; padding-bottom: 150px; }
-  .cover { overflow: hidden; background: rgb(255 255 255 / 0.06); flex: none; }
+  .cover { position: relative; overflow: hidden; background: rgb(255 255 255 / 0.06); flex: none; }
   .cover img { width: 100%; height: 100%; object-fit: cover; display: block; animation: fade 500ms var(--ease-out); }
   .cover.big {
     width: min(100%, 56vh); aspect-ratio: 1; border-radius: 28px;

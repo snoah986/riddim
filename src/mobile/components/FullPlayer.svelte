@@ -4,6 +4,8 @@
   // Swipe down to close; the lyrics button swaps the art for word-by-word lyrics.
   import Icon from '../../components/Icon.svelte';
   import WordLyrics from '../../components/WordLyrics.svelte';
+  import LyricNudge from '../../components/LyricNudge.svelte';
+  import { nudgeFor } from '../../lib/stores/lyricsync.svelte.js';
   import Scrubber from './Scrubber.svelte';
   import { art } from '../../lib/format.js';
   import {
@@ -25,6 +27,10 @@
   );
   const repeat = $derived(S.rs.repeat || 'off');
   const lyr = $derived(S.lyrics.for === String(track.videoId || track.id || '') ? S.lyrics : null);
+  // This song's lyric nudge (saved on the phone): later words = an earlier clock.
+  const lyricId = $derived(String(track.videoId || track.id || ''));
+  const nudgedClock = () => lyricClock() - nudgeFor(lyricId);
+  const nudgedSeek = (seconds) => seekLyric(Math.max(0, seconds + nudgeFor(lyricId)));
   const hint = $derived(lyr?.data && (lyr.data.mode === 'word' || lyr.data.mode === 'line') && lyr.data.precise === false ? 'Estimated timing' : '');
   const volume = $derived(S.local ? S.localVolume : (S.rs.volume ?? 1));
   let drag = $state(0);
@@ -64,7 +70,8 @@
             <p class="lstate msg">Lyrics are unavailable for this track.</p>
           {:else}
             {#if hint}<span class="hint">{hint}</span>{/if}
-            <WordLyrics data={lyr.data} size="phone" clock={lyricClock} onseek={seekLyric} />
+            {#if lyr.data.mode === 'word' || lyr.data.mode === 'line'}<span class="nudge"><LyricNudge id={lyricId} /></span>{/if}
+            <WordLyrics data={lyr.data} size="phone" clock={nudgedClock} onseek={nudgedSeek} />
           {/if}
         </div>
       {:else}
@@ -162,6 +169,7 @@
   .lstate { display: grid; gap: 14px; padding-top: 30%; }
   .lstate .bar { height: 22px; border-radius: 8px; }
   .lstate.msg { text-align: center; color: var(--text-3); font-size: 17px; }
+  .nudge { position: absolute; top: -4px; right: 0; z-index: 2; }
   .hint { position: absolute; top: 0; left: 4px; z-index: 2; font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-3); }
 
   .meta { display: flex; align-items: flex-end; gap: 12px; padding: 4px 24px 4px; }
