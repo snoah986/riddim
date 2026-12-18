@@ -1,5 +1,7 @@
 # Riddim front-end rebuild — HANDOFF (read this first)
 
+> **Up to date summary of everything built so far (PRs #2-#21, storage keys, phone surface, publishing the phone site, open issues): [`docs/RIDDIM-SPEC.md`](docs/RIDDIM-SPEC.md).**
+
 You are continuing a half-finished rebuild. **Stage 1 (playback shell) is done and verified.** Your job: Stages 2–6 + polish.
 Read `docs/DESIGN-SPEC.md` (approved by the owner — it is the source of truth for every visual/UX decision). This file tells you where things are and what is left.
 
