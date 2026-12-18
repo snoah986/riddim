@@ -117,8 +117,16 @@ export const api = {
   playlistCreate: (title, description) => post('/api/playlist/create', { title, description }),
   playlistDelete: (playlistId) => post('/api/playlist/delete', { playlist_id: playlistId }),
   playlistEdit: (playlistId, title, description) => post('/api/playlist/edit', { playlist_id: playlistId, title, description }),
-  playlistAddTrack: (playlistId, videoId) => post('/api/playlist/add-track', { playlist_id: playlistId, video_id: videoId }),
-  playlistRemoveTrack: (playlistId, videoId) => post('/api/playlist/remove-track', { playlist_id: playlistId, video_id: videoId }),
+  playlistAddTrack: (playlistId, videoId, allowDuplicate = false) =>
+    post('/api/playlist/add-track', { playlist_id: playlistId, video_id: videoId, allow_duplicate: allowDuplicate }),
+  playlistRemoveTrack: (playlistId, videoId, setVideoId) =>
+    post('/api/playlist/remove-track', { playlist_id: playlistId, video_id: videoId, set_video_id: setVideoId || undefined }),
+  // Move one row before another (by setVideoId), or to the end when `before` is null.
+  playlistMoveTrack: (playlistId, track, before) => post('/api/playlist/move-track', {
+    playlist_id: playlistId,
+    video_id: track.videoId, set_video_id: track.setVideoId || undefined,
+    before_video_id: before?.videoId || undefined, before_set_video_id: before?.setVideoId || undefined,
+  }),
   playlistMembership: (videoId) => get('/api/playlist/membership', { video_id: videoId }, { timeout: 30000 }),
   downloadsList: () => get('/api/downloads/list'),
 };

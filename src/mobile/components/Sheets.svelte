@@ -1,13 +1,17 @@
 <script>
   // The song menu (also on long-press of any song) and the Play on sheet.
   import Icon from '../../components/Icon.svelte';
-  import { S, runSheet, closeSheet, setPlayTarget } from '../lib/app.svelte.js';
+  import { S, runSheet, closeSheet, setPlayTarget, nowTrack } from '../lib/app.svelte.js';
+  import { openAddSheet } from '../lib/playlists.svelte.js';
+  import AddSheet from './AddSheet.svelte';
 
   const MORE = [
     ['download', 'download', 'Download this song'],
     ['phone', 'phone', 'Play on this phone'],
     ['desktop', 'computer', 'Play on computer'],
-    ['queue', 'plus', 'Add to queue'],
+    ['playlist', 'listAdd', 'Add to playlist'],
+    ['next', 'playNext', 'Play next'],
+    ['queue', 'queue', 'Add to queue'],
     ['upnext', 'queue', 'Up next'],
     ['lyrics', 'lyrics', 'Lyrics'],
   ];
@@ -22,11 +26,13 @@
       <div class="handle"></div>
       {#if S.sheetTrack}<p class="sheet-title ellipsis">{S.sheetTrack.title}</p>{/if}
       {#each MORE as [action, icon, label]}
-        {#if action !== 'desktop' || S.token}
-          <button class="sheet-row" role="menuitem" onclick={() => runSheet(action)}><Icon name={icon} size={21} /><span class="grow">{label}</span></button>
+        {#if (action !== 'desktop' && action !== 'next') || S.token}
+          <button class="sheet-row" role="menuitem" onclick={() => (action === 'playlist' ? openAddSheet(S.sheetTrack || nowTrack()) : runSheet(action))}><Icon name={icon} size={21} /><span class="grow">{label}</span></button>
         {/if}
       {/each}
     </div>
+  {:else if S.sheet === 'add'}
+    <AddSheet />
   {:else if S.sheet === 'device'}
     <div class="sheet" role="dialog" aria-label="Play on">
       <div class="handle"></div>

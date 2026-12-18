@@ -45,7 +45,7 @@ export const S = $state({
   playerOpen: false,
   lyricsView: false,        // the full player shows lyrics instead of the art
   drawer: null,             // queue | playlist
-  sheet: null,              // more | device
+  sheet: null,              // more | device | add
   sheetTrack: null,
   pair: { show: false, mode: '', note: '' },
   pairBusy: false,
@@ -650,6 +650,7 @@ export function runSheet(action) {
   if (action === 'phone') { setPlayTarget('phone'); if (track) playOnPhone(track, [track], 0); return; }
   if (action === 'desktop') { setPlayTarget('desktop'); if (chosen) send('play_track', chosen); return; }
   if (action === 'queue') { if (!track) { showToast('Nothing is playing'); return; } send('queue_track', track); showToast('Added to queue'); return; }
+  if (action === 'next') { if (!track) { showToast('Nothing is playing'); return; } send('play_next', track); showToast('Plays next'); return; }
   if (action === 'upnext') { openPlayer(); S.drawer = 'queue'; return; }
   if (action === 'lyrics') { openPlayer(); S.lyricsView = true; loadLyrics(nowTrack()); }
 }

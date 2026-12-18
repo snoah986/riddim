@@ -1,12 +1,14 @@
 <script>
   import Icon from './Icon.svelte';
-  import { player, current, togglePlay } from '../lib/stores/player.svelte.js';
+  import { player, current, togglePlay, addToQueue, playNext } from '../lib/stores/player.svelte.js';
+  import { openPlaylistPicker } from '../lib/stores/library.svelte.js';
   import { openMenu } from '../lib/stores/ui.svelte.js';
   import { trackMenu } from '../lib/menus.js';
   import { art, clock } from '../lib/format.js';
 
   // onplay: double-click / play button. Rows never start playback on a single click.
-  let { track, index = null, onplay, compact = false, showAlbum = true, menuItems = null, children = undefined } = $props();
+  // quick: hover overlay with Add to playlist / Play next / Add to queue.
+  let { track, index = null, onplay, compact = false, showAlbum = true, menuItems = null, quick = true, children = undefined } = $props();
 
   const isCurrent = $derived(current()?.videoId === track.videoId);
   const liked = $derived(player.liked.has(track.videoId));
@@ -26,6 +28,11 @@
     e.preventDefault();
     rows[to].focus();
     rows[to].scrollIntoView({ block: 'nearest' });
+  }
+
+  function quickQueue(e, next) {
+    e.stopPropagation();
+    if (next) playNext(track); else addToQueue(track);
   }
 
   function play(e) {
@@ -62,6 +69,19 @@
   {#if showAlbum && !compact}<span class="album ellipsis">{track.album}</span>{/if}
   {#if liked}<span class="liked"><Icon name="heart" fill size={15} /></span>{/if}
   <span class="dur tnum">{track.duration ? clock(track.duration) : ''}</span>
+  {#if quick}
+    <!-- Floats over the album / duration columns on hover so the row never reflows. -->
+    <span class="quick-anchor">
+      <span class="quick" role="group" aria-label="Quick add">
+        <button class="qb" onclick={(e) => openPlaylistPicker(e, track)} ondblclick={(e) => e.stopPropagation()}
+                aria-label="Add to playlist" title="Add to playlist" tabindex="-1"><Icon name="listAdd" size={17} /></button>
+        <button class="qb" onclick={(e) => quickQueue(e, true)} ondblclick={(e) => e.stopPropagation()}
+                aria-label="Play next" title="Play next" tabindex="-1"><Icon name="playNext" size={17} /></button>
+        <button class="qb" onclick={(e) => quickQueue(e, false)} ondblclick={(e) => e.stopPropagation()}
+                aria-label="Add to queue" title="Add to queue" tabindex="-1"><Icon name="queue" size={17} /></button>
+      </span>
+    </span>
+  {/if}
   {@render children?.()}
   <button class="icon-btn more" onclick={(e) => openMenu(e, items())} aria-label="More" tabindex="-1"><Icon name="more" size={18} /></button>
 </div>
@@ -113,4 +133,27 @@
   :global([data-density='compact']) .row { padding-block: 3px; }
   :global([data-density='compact']) .thumb { width: 38px; height: 38px; border-radius: 8px; }
   .row:hover .more, .row:focus-within .more { opacity: 1; }
+
+  .row { position: relative; }
+  .quick-anchor { position: relative; flex: none; width: 0; align-self: stretch; }
+  .quick {
+    position: absolute; right: 4px; top: 50%;
+    display: flex; gap: 2px; padding: 3px;
+    border-radius: 999px;
+    background: rgb(22 22 25 / 0.88);
+    border: 1px solid var(--glass-line);
+    box-shadow: 0 6px 18px rgb(0 0 0 / 0.35);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    opacity: 0; pointer-events: none;
+    transform: translateY(-50%) translateX(6px);
+    transition: opacity var(--t-fast), transform var(--t-fast);
+  }
+  .row:hover .quick, .row:focus-within .quick { opacity: 1; pointer-events: auto; transform: translateY(-50%); }
+  .qb {
+    width: 30px; height: 30px; border-radius: 50%;
+    display: grid; place-items: center; color: var(--text-2);
+  }
+  .qb:hover { color: var(--text-1); background: rgb(255 255 255 / 0.1); }
+  .qb:active { transform: scale(0.92); }
+  @media (hover: none) { .quick { display: none; } }
 </style>

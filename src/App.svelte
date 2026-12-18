@@ -8,6 +8,7 @@
   import ContextMenu from './components/ContextMenu.svelte';
   import Toasts from './components/Toasts.svelte';
   import PlaylistDialog from './components/PlaylistDialog.svelte';
+  import PlaylistPicker from './components/PlaylistPicker.svelte';
   import Welcome from './pages/Welcome.svelte';
   import Home from './pages/Home.svelte';
   import Search from './pages/Search.svelte';
@@ -206,6 +207,7 @@
 
 <ContextMenu />
 <PlaylistDialog />
+<PlaylistPicker />
 <Toasts />
 
 <style>

@@ -57,7 +57,7 @@ lives in the Svelte rebuild (`src/mobile/`). `[x]` = ported and checked.
 - [x] Stale after 12 s without a fresh stamp → "Computer offline"; clock stops
 - [x] Steady now-playing row (no-track and late-copy reports keep the committed song)
 - [x] Connection badge: Playing here / On this phone / Reconnecting… / Computer offline / Connected / Not paired; tap to reconnect
-- [x] `POST /api/remote/command` actions: `set_playing`, `previous`, `next`, `seek` (80 ms debounce), `set_volume`, `toggle_shuffle`, `toggle_repeat`, `play_track`, `queue_track`, `queue_remove`, `queue_move`, `queue_clear`; commands chained in order; offline toast
+- [x] `POST /api/remote/command` actions: `set_playing`, `previous`, `next`, `seek` (80 ms debounce), `set_volume`, `toggle_shuffle`, `toggle_repeat`, `play_track`, `queue_track`, `play_next` (new: queue right after the current song), `queue_remove`, `queue_move`, `queue_clear`; commands chained in order; offline toast
 - [x] Progress interpolated every 250 ms between reads, never jumps back < 2.5 s
 - [x] Optimistic shuffle/repeat flip
 

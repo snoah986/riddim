@@ -5,9 +5,9 @@
   import { api } from '../lib/api.js';
   import { toTrack } from '../lib/format.js';
   import { playQueue, playShuffled } from '../lib/stores/player.svelte.js';
-  import { openMenu } from '../lib/stores/ui.svelte.js';
+  import { openMenu, toast } from '../lib/stores/ui.svelte.js';
   import {
-    removeTrackFromPlaylist, openRenamePlaylist, openDeletePlaylist,
+    removeTrackFromPlaylist, moveTrackInPlaylist, openRenamePlaylist, openDeletePlaylist,
   } from '../lib/stores/library.svelte.js';
   import { runtimeLabel, totalSeconds } from '../lib/nav.js';
   import { trackMenu } from '../lib/menus.js';
@@ -59,20 +59,106 @@
   function playAll() { if (tracks.length) playQueue(tracks, 0); }
   function shuffleAll() { if (tracks.length) playShuffled(tracks); }
 
+  // ---- editing (owned playlists only) ---------------------------------------
+  const editable = $derived(!!d && d.owned && !d.auto && d.id !== 'LM');
+  const rowKey = (t) => t.setVideoId || t.videoId;
+  // Edits go to YouTube one at a time, in order, so quick drags never cross.
+  let chain = Promise.resolve();
+  function enqueue(job) { chain = chain.then(job, job); return chain; }
+
+  function setTracks(list) { if (st.data) st.data = { ...st.data, tracks: list }; }
+
+  /** Move the row at `from` so it lands at index `to` (in the list after removal). */
+  function move(from, to) {
+    if (!editable || !st.data) return;
+    const list = [...st.data.tracks];
+    if (from < 0 || from >= list.length) return;
+    to = Math.max(0, Math.min(list.length - 1, to));
+    if (from === to) return;
+    const before = [...list];
+    const [t] = list.splice(from, 1);
+    list.splice(to, 0, t);
+    setTracks(list);
+    const next = list[to + 1] || null;
+    const id = d.id;
+    enqueue(async () => {
+      const ok = await moveTrackInPlaylist(id, t, next);
+      if (!ok && st.data?.id === id) setTracks(before);
+    });
+  }
+
   async function removeTrack(t) {
     if (!d) return;
-    const playlist = { id: d.id, title: d.title };
-    const ok = await removeTrackFromPlaylist(t, playlist);
-    if (ok && st.data) st.data = { ...st.data, tracks: st.data.tracks.filter((x) => x.videoId !== t.videoId) };
+    const id = d.id, title = d.title;
+    const list = st.data.tracks;
+    const at = list.findIndex((x) => rowKey(x) === rowKey(t));
+    const next = list[at + 1] || null;
+    setTracks(list.filter((x) => rowKey(x) !== rowKey(t)));
+    enqueue(async () => {
+      const ok = await removeTrackFromPlaylist(t, { id, title }, { quiet: true });
+      if (!ok) { if (st.data?.id === id) setTracks(list); return; }
+      toast(`Removed “${t.title}”`, { action: 'Undo', duration: 5000, onAction: () => undoRemove(id, title, t, next) });
+    });
+  }
+
+  function undoRemove(id, title, t, next) {
+    enqueue(async () => {
+      let res;
+      try { res = await api.playlistAddTrack(id, t.videoId, true); }
+      catch (err) { toast(err?.message || 'Couldn’t put that song back.'); return; }
+      const back = { ...t, setVideoId: res?.setVideoId || undefined };
+      if (back.setVideoId && next) await moveTrackInPlaylist(id, back, next);
+      if (st.data?.id !== id) return;
+      const list = st.data.tracks.filter((x) => rowKey(x) !== rowKey(back));
+      const at = next ? list.findIndex((x) => rowKey(x) === rowKey(next)) : -1;
+      list.splice(at < 0 ? list.length : at, 0, back);
+      setTracks(list);
+    });
   }
 
   function rowMenu(t) {
-    if (!d?.owned || d.auto) return trackMenu(t);
+    if (!editable) return trackMenu(t);
+    const i = tracks.findIndex((x) => rowKey(x) === rowKey(t));
     return [
       ...trackMenu(t),
       { divider: true },
+      i > 0 && { label: 'Move to top', icon: 'grip', run: () => move(i, 0) },
+      i < tracks.length - 1 && { label: 'Move to bottom', icon: 'grip', run: () => move(i, tracks.length - 1) },
       { label: 'Remove from playlist', icon: 'trash', run: () => removeTrack(t) },
-    ];
+    ].filter(Boolean);
+  }
+
+  // Drag and drop: the line shows where the song will land.
+  let dragFrom = $state(-1);
+  let dropAt = $state(-1);       // insert before this index (tracks.length = end)
+  function dragStart(e, i) {
+    dragFrom = i;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', String(i));
+  }
+  function dragOver(e, i) {
+    if (dragFrom < 0) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const r = e.currentTarget.getBoundingClientRect();
+    dropAt = e.clientY > r.top + r.height / 2 ? i + 1 : i;
+  }
+  function drop(e) {
+    e.preventDefault();
+    if (dragFrom >= 0 && dropAt >= 0) move(dragFrom, dropAt > dragFrom ? dropAt - 1 : dropAt);
+    dragFrom = dropAt = -1;
+  }
+  // Alt+↑/↓ moves the focused song, Delete removes it.
+  function editKey(e, i, t) {
+    if (!editable) return;
+    if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault(); e.stopPropagation();
+      const to = i + (e.key === 'ArrowDown' ? 1 : -1);
+      move(i, to);
+      requestAnimationFrame(() => document.querySelectorAll('.list.editable [role="row"]')[Math.max(0, Math.min(tracks.length - 1, to))]?.focus());
+    } else if (e.key === 'Delete' && e.target.getAttribute('role') === 'row') {
+      e.preventDefault(); removeTrack(t);
+    }
   }
 
   function moreMenu() {
@@ -123,7 +209,7 @@
 
     <div class="body">
       {#if tracks.length}
-        <div class="thead" aria-hidden="true">
+        <div class="thead" class:editable aria-hidden="true">
           <span class="c-num">#</span>
           <span class="c-sp"></span>
           <span class="c-title">Title</span>
@@ -131,13 +217,31 @@
           <span class="c-dur"><Icon name="clock" size={15} /></span>
           <span class="c-more"></span>
         </div>
-        <div class="list">
-          {#each tracks as t, i (t.videoId + ':' + i)}
-            <TrackRow track={t} index={i} onplay={() => playQueue(tracks, i)} menuItems={() => rowMenu(t)} />
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="list" class:editable ondragover={(e) => dragFrom >= 0 && e.preventDefault()} ondrop={drop}>
+          {#each tracks as t, i (rowKey(t) + ':' + i)}
+            {#if editable}
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <div class="edit-row" draggable="true"
+                   class:dragging={dragFrom === i}
+                   class:drop-before={dropAt === i && dragFrom !== i && dragFrom !== i - 1}
+                   class:drop-after={i === tracks.length - 1 && dropAt === tracks.length && dragFrom !== i}
+                   ondragstart={(e) => dragStart(e, i)} ondragover={(e) => dragOver(e, i)}
+                   ondragend={() => (dragFrom = dropAt = -1)} onkeydown={(e) => editKey(e, i, t)}>
+                <span class="grip" title="Drag to reorder (or Alt+↑/↓)" aria-hidden="true"><Icon name="grip" size={16} /></span>
+                <TrackRow track={t} index={i} onplay={() => playQueue(tracks, i)} menuItems={() => rowMenu(t)}>
+                  <button class="icon-btn rm" onclick={(e) => { e.stopPropagation(); removeTrack(t); }} ondblclick={(e) => e.stopPropagation()}
+                          aria-label="Remove from playlist" title="Remove from playlist" tabindex="-1"><Icon name="close" size={15} /></button>
+                </TrackRow>
+              </div>
+            {:else}
+              <TrackRow track={t} index={i} onplay={() => playQueue(tracks, i)} menuItems={() => rowMenu(t)} />
+            {/if}
           {/each}
         </div>
+        {#if editable}<p class="hint">Drag songs to reorder. Alt+↑/↓ moves the selected song, Delete removes it.</p>{/if}
       {:else}
-        <p class="muted">This playlist has no songs yet. Right-click a song and choose “Add to playlist”.</p>
+        <p class="muted">This playlist has no songs yet. Hover any song and press <b>Add to playlist</b>, or right-click it.</p>
       {/if}
     </div>
   {/if}
@@ -172,7 +276,26 @@
   @media (max-width: 1280px) { .c-album { display: none; } }
   .c-dur { width: 44px; display: grid; justify-items: end; }
   .c-more { width: 32px; }
+  .thead.editable .c-more { width: calc(62px + var(--s3)); }
   .list { display: grid; gap: 2px; }
+  .edit-row { position: relative; border-radius: var(--r-row); }
+  .edit-row.dragging { opacity: 0.4; }
+  .edit-row.drop-before::before, .edit-row.drop-after::after {
+    content: ''; position: absolute; left: 8px; right: 8px; height: 2px; border-radius: 2px;
+    background: var(--accent); box-shadow: 0 0 10px rgb(var(--accent-rgb) / 0.6); z-index: 2;
+  }
+  .edit-row.drop-before::before { top: -2px; }
+  .edit-row.drop-after::after { bottom: -2px; }
+  .grip {
+    position: absolute; left: -22px; top: 50%; transform: translateY(-50%);
+    color: var(--text-3); opacity: 0; cursor: grab; display: grid;
+    transition: opacity var(--t-fast);
+  }
+  .edit-row:hover .grip { opacity: 1; }
+  .edit-row :global(.rm) { width: 30px; height: 30px; flex: none; opacity: 0; color: var(--text-3); }
+  .edit-row:hover :global(.rm), .edit-row:focus-within :global(.rm) { opacity: 1; }
+  .edit-row :global(.rm:hover) { color: var(--danger); }
+  .hint { margin: var(--s2) 0 0; font-size: 12.5px; color: var(--text-3); }
   .skrow { height: 56px; border-radius: var(--r-row); }
   .muted { color: var(--text-2); max-width: 60ch; }
 

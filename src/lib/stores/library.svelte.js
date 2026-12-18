@@ -141,29 +141,92 @@ function bumpCount(playlistId, delta) {
     p.id === playlistId ? { ...p, count: Math.max(0, (Number(p.count) || 0) + delta) } : p);
 }
 
-export async function addTrackToPlaylist(track, playlist) {
+export async function addTrackToPlaylist(track, playlist, { allowDuplicate = false } = {}) {
   try {
-    await api.playlistAddTrack(playlist.id, track.videoId);
+    await api.playlistAddTrack(playlist.id, track.videoId, allowDuplicate);
     setMembership(track.videoId, playlist.id, true);
     bumpCount(playlist.id, 1);
-    toast(`Added to “${playlist.title}”`);
+    rememberPlaylistUse(playlist.id);
+    toast(`Added to “${playlist.title}”`, {
+      action: 'Undo', onAction: () => removeTrackFromPlaylist(track, playlist, { quiet: true }),
+    });
     return true;
   } catch (err) {
+    if (err?.body?.duplicate) {
+      setMembership(track.videoId, playlist.id, true);
+      toast(`Already in “${playlist.title}”`, {
+        action: 'Add again', onAction: () => addTrackToPlaylist(track, playlist, { allowDuplicate: true }),
+      });
+      return false;
+    }
     toast(err?.message || 'Couldn’t add that song.');
     return false;
   }
 }
 
-export async function removeTrackFromPlaylist(track, playlist) {
+export async function removeTrackFromPlaylist(track, playlist, { quiet = false } = {}) {
   try {
-    await api.playlistRemoveTrack(playlist.id, track.videoId);
+    await api.playlistRemoveTrack(playlist.id, track.videoId, track.setVideoId);
     setMembership(track.videoId, playlist.id, false);
     bumpCount(playlist.id, -1);
-    toast(`Removed from “${playlist.title}”`);
+    if (!quiet) toast(`Removed from “${playlist.title}”`);
     return true;
   } catch (err) {
     toast(err?.message || 'Couldn’t remove that song.');
     return false;
+  }
+}
+
+/** Move `track` to just before `before` (null = to the end) in an owned playlist. */
+export async function moveTrackInPlaylist(playlistId, track, before) {
+  try {
+    await api.playlistMoveTrack(playlistId, track, before);
+    return true;
+  } catch (err) {
+    toast(err?.message || 'Couldn’t move that song.');
+    return false;
+  }
+}
+
+// Recently used playlists float to the top of the quick-add picker.
+const RECENT_KEY = 'riddim.recentPlaylists';
+function readRecent() {
+  try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]').filter((x) => typeof x === 'string'); }
+  catch { return []; }
+}
+export function rememberPlaylistUse(id) {
+  if (!id) return;
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify([id, ...readRecent().filter((x) => x !== id)].slice(0, 12))); }
+  catch { /* storage full or blocked */ }
+}
+/** Owned playlists, most recently added-to first, then library order. */
+export function pickerPlaylists() {
+  const recent = readRecent();
+  const rank = (p) => { const i = recent.indexOf(p.id); return i < 0 ? 1e6 : i; };
+  return ownedPlaylists()
+    .map((p, i) => ({ p, i }))
+    .sort((a, b) => rank(a.p) - rank(b.p) || a.i - b.i)
+    .map(({ p }) => p);
+}
+
+/** Create a playlist straight from the quick-add picker and put the song in it. */
+export async function createPlaylistWithTrack(title, track) {
+  const name = (title || '').trim();
+  if (!name) return null;
+  try {
+    const res = await api.playlistCreate(name, '');
+    const id = res?.id;
+    if (id && track) {
+      try { await api.playlistAddTrack(id, track.videoId); setMembership(track.videoId, id, true); }
+      catch { /* the playlist exists even if the first song failed */ }
+    }
+    rememberPlaylistUse(id);
+    await loadPlaylists();
+    toast(track ? `Created “${name}” and added the song` : `Created “${name}”`);
+    return id;
+  } catch (err) {
+    toast(err?.message || 'Couldn’t create that playlist.');
+    return null;
   }
 }
 
@@ -175,7 +238,7 @@ export async function toggleTrackInPlaylist(track, playlist) {
 /** Submenu items for the track context menu's "Add to playlist". */
 export function playlistSubmenuItems(track) {
   ensureMembership(track.videoId);
-  const owned = ownedPlaylists();
+  const owned = pickerPlaylists();
   const items = owned.map((p) => ({
     label: p.title,
     icon: inPlaylist(track.videoId, p.id) ? 'check' : 'plus',
@@ -285,3 +348,24 @@ export async function deletePlaylist(playlist) {
     return false;
   }
 }
+
+// ---- quick-add picker (hover overlay on every song) -------------------------
+export const picker = $state({ open: false, track: null, x: 0, y: 0, anchor: null });
+
+/** Open the quick-add picker under the button that was clicked. */
+export function openPlaylistPicker(event, track) {
+  event?.preventDefault?.();
+  event?.stopPropagation?.();
+  if (!track) return;
+  const r = event?.currentTarget?.getBoundingClientRect?.();
+  picker.track = track;
+  picker.anchor = r ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom } : null;
+  picker.x = r ? r.right : (event?.clientX || window.innerWidth / 2);
+  picker.y = r ? r.bottom + 6 : (event?.clientY || window.innerHeight / 2);
+  picker.open = true;
+  if (session.authenticated) {
+    if (!library.playlistsLoaded) loadPlaylists();
+    ensureMembership(track.videoId);
+  }
+}
+export function closePlaylistPicker() { picker.open = false; }

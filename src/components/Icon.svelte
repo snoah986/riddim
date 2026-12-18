@@ -33,6 +33,8 @@
     close: '<path d="m6.5 6.5 11 11m0-11-11 11"/>',
     more: '<circle cx="6" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18" cy="12" r="1.2"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    listAdd: '<path d="M4 6.5h12M4 11.5h12M4 16.5h7"/><path d="M17.5 14v6M14.5 17h6"/>',
+    playNext: '<path d="M4 6.5h8M4 11.5h8M4 16.5h8"/><path d="M15 9.5v7.2a.6.6 0 0 0 .9.5l4.6-3.6a.6.6 0 0 0 0-1l-4.6-3.6a.6.6 0 0 0-.9.5z"/>',
     sidebar: '<rect x="3.5" y="4.5" width="17" height="15" rx="3.5"/><path d="M9.5 4.5v15"/>',
     music: '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>',
     user: '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5a7 7 0 0 1 14 0"/>',

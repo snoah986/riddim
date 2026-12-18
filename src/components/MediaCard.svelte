@@ -6,11 +6,17 @@
   import { openMenu } from '../lib/stores/ui.svelte.js';
   import { art } from '../lib/format.js';
   import { extractPalette } from '../lib/color/palette.js';
+  import { openPlaylistPicker } from '../lib/stores/library.svelte.js';
+  import { addToQueue } from '../lib/stores/player.svelte.js';
 
   let {
     title = '', subtitle = '', image = null, round = false, wide = false,
     onopen = null, onplay = null, menu = null, playing = false, playTitle = 'Play',
+    // A song card: shows Add to playlist / Add to queue on hover.
+    track = null,
   } = $props();
+
+  function stop(e) { e.stopPropagation(); clearTimeout(clickTimer); clickTimer = null; }
 
   let tint = $state(null);
   let requesting = false;
@@ -84,6 +90,14 @@
         <Icon name={playing ? 'pause' : 'play'} size={20} />
       </button>
     {/if}
+    {#if track}
+      <span class="quick">
+        <button class="qb" aria-label="Add to playlist" title="Add to playlist" tabindex="-1"
+                onclick={(e) => { stop(e); openPlaylistPicker(e, track); }} ondblclick={stop}><Icon name="listAdd" size={17} /></button>
+        <button class="qb" aria-label="Add to queue" title="Add to queue" tabindex="-1"
+                onclick={(e) => { stop(e); addToQueue(track); }} ondblclick={stop}><Icon name="queue" size={17} /></button>
+      </span>
+    {/if}
   </div>
   {#if title}
     <div class="text">
@@ -125,6 +139,23 @@
   .card:hover .playbtn, .card:focus-within .playbtn { opacity: 1; transform: none; }
   .playbtn:hover { filter: brightness(1.08); }
   .playbtn:active { transform: scale(0.94); }
+  .quick {
+    position: absolute; top: var(--s2); right: var(--s2);
+    display: flex; gap: 4px;
+    opacity: 0; transform: translateY(-4px);
+    transition: opacity var(--t-fast), transform var(--t-fast);
+  }
+  .card:hover .quick, .card:focus-within .quick { opacity: 1; transform: none; }
+  .qb {
+    width: 32px; height: 32px; border-radius: 50%;
+    display: grid; place-items: center; color: #fff;
+    background: rgb(10 10 12 / 0.62);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgb(255 255 255 / 0.14);
+  }
+  .qb:hover { background: rgb(10 10 12 / 0.82); }
+  .qb:active { transform: scale(0.92); }
+  @media (hover: none) { .quick { display: none; } }
   .text { display: grid; min-width: 0; gap: 1px; }
   .t { font-weight: 600; font-size: 14px; }
   .s { font-size: 13px; color: var(--text-2); }
