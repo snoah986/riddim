@@ -13,7 +13,7 @@
 
 </script>
 
-<aside class="panel glass" aria-label="Side panel">
+<aside class="panel glass" class:wide={ui.panelTab === 'queue'} aria-label="Side panel">
   <header>
     {#if ui.windowWidth < 900}
       <!-- Spec §18: in a narrow window the tabs fold into a dropdown. -->
@@ -42,9 +42,12 @@
 </aside>
 
 <style>
+  /* The queue gets more room so it's easy to edit. */
+  .panel.wide { width: max(var(--panel-w), min(480px, 34vw)); }
   .lyrics-body { min-height: 0; padding: 0 0 var(--s2); }
   .panel {
     width: var(--panel-w); height: 100%;
+    transition: width 260ms var(--ease-out);
     border-radius: var(--r-panel);
     display: flex; flex-direction: column;
     background-color: rgb(14 14 16 / 0.5);

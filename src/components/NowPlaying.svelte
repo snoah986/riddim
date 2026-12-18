@@ -295,7 +295,7 @@
 
   .tqueue {
     position: absolute; z-index: 4; right: var(--s5); top: 68px; bottom: 150px;
-    width: clamp(280px, 22vw, 420px);
+    width: clamp(340px, 28vw, 520px);
     padding: 0 var(--s2) var(--s3);
     border-radius: 24px;
     background-color: rgb(10 10 12 / 0.5);
