@@ -103,6 +103,7 @@ export const api = {
   soundcloudSearch: (q, signal) => get('/api/soundcloud/search', { q }, { signal, timeout: 25000 }),
 
   stream: (id, signal) => get(`/api/stream/${encodeURIComponent(id)}`, null, { signal, timeout: 45000 }),
+  warm: (ids) => post('/api/stream/warm', { ids }, { timeout: 5000 }),
   rate: (videoId, rating) => post('/api/track/rate', { video_id: videoId, rating }),
   listen: (payload) => post('/api/track/listen', payload),
   listenProgress: (payload) => post('/api/track/listen/progress', payload),

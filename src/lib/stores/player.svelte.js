@@ -7,6 +7,7 @@ import { planTransition } from '../audio/djplan.js';
 import { applyArtwork, resetTheme } from './theme.svelte.js';
 import { toast } from './ui.svelte.js';
 import { art } from '../format.js';
+import { warm } from '../warm.js';
 
 export const engine = new AudioEngine();
 
@@ -173,6 +174,8 @@ function onTrackStart(track) {
   preparedFor = null;
   player.nextMix = null;
   if (mixMode() === 'dj') analyse(track).then(tryPlan);
+  // Next and skip should be instant too: get the next few songs ready.
+  warm(player.queue.slice(player.index + 1, player.index + 4));
 }
 
 // ---- DJ mix: beat grids and the transition plan -------------------------------

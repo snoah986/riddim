@@ -841,6 +841,22 @@ export async function searchSongs(query, source = S.searchSource) {
     throw error;
   }
 }
+// Ask the computer to get likely next songs ready, so a tap plays at once.
+const warmAsked = new Map();
+export function warmOnDesktop(items) {
+  if (useCloud() || !S.token) return;
+  const now = Date.now();
+  const ids = [].concat(items || []).map((item) => item && (item.videoId || item.id)).filter((id) => {
+    if (!/^[\w-]{11}$/.test(String(id || '')) || trackSources.get(String(id))?.source === 'soundcloud') return false;
+    if (now - (warmAsked.get(id) || 0) < 2 * 60 * 60 * 1000) return false;
+    warmAsked.set(id, now);
+    return true;
+  }).slice(0, 8);
+  if (!ids.length) return;
+  request('/api/stream/warm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }), timeout: 8000, retry: false })
+    .catch(() => ids.forEach((id) => warmAsked.delete(id)));
+}
+
 export function setSearchSource(next) {
   S.searchSource = next === 'soundcloud' ? 'soundcloud' : 'youtube';
   setItem('myriddim.searchSource', S.searchSource);
@@ -1237,6 +1253,7 @@ export async function playOnPhone(item, list, index, opts = {}) {
     setRadio(opts.radio ?? (lone ? queue[0] : null));
   }
   if (station) noteStart(station, S.local);
+  warmOnDesktop(queue.slice(S.localIndex + 1, S.localIndex + 3));
   const stored = await idbGet('tracks', id).catch(() => null);
   if (stored && stored.blob) {
     localUrl = URL.createObjectURL(stored.blob);
