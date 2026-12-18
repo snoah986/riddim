@@ -3,10 +3,12 @@
 
   What it does, every time you click the Riddim shortcut:
     1. If an installed/built Riddim exists, opens that and stops.
-    2. Otherwise checks Node, Python and Rust are installed.
-    3. Installs or updates dependencies only when they changed
+    2. If Riddim is already running (or hidden in the tray), shows its window.
+       A click while it is still starting is ignored.
+    3. Otherwise checks Node, Python and Rust are installed.
+    4. Installs or updates dependencies only when they changed
        (npm packages, and a private Python environment in backend\.venv).
-    4. Starts Riddim (npm run tauri dev). The Riddim window opens and the
+    5. Starts Riddim (npm run tauri dev). The Riddim window opens and the
        backend starts with it.
 
   A log of each run is kept in scripts\riddim-launch.log.
@@ -44,7 +46,34 @@ if ($built) {
     exit 0
 }
 
-# 2. Tools needed to run from source.
+# 2. Running from source. If Riddim is already open (or hidden in the tray),
+#    just bring its window back instead of restarting it: a restart rebuilds
+#    and takes up to a minute, which looks like the click did nothing.
+function Listening($port) {
+    try { return [bool](Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction Stop) } catch { return $false }
+}
+$running = Get-Process riddim -ErrorAction SilentlyContinue | Where-Object { $_.Path } | Select-Object -First 1
+if ($running -and (Listening 5193)) {
+    # Starting the same exe again hands over to the running copy (single
+    # instance), which shows and focuses its window, then exits.
+    Write-Host "Riddim is already running; showing its window."
+    Start-Process -FilePath $running.Path
+    Stop-Transcript | Out-Null
+    exit 0
+}
+
+# One start at a time: a second click while Riddim is still starting would
+# otherwise stop the first start half way through.
+$launchLock = New-Object System.Threading.Mutex($false, 'Local\RiddimLauncher')
+$haveLock = $false
+try { $haveLock = $launchLock.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $haveLock = $true }
+if (-not $haveLock) {
+    Write-Host 'Riddim is already starting; this click is ignored.'
+    Stop-Transcript | Out-Null
+    exit 0
+}
+
+# 3. Tools needed to run from source.
 Need 'node'   'Node.js' 'https://nodejs.org'
 Need 'npm'    'npm (comes with Node.js)' 'https://nodejs.org'
 Need 'cargo'  'Rust' 'https://rustup.rs'
@@ -56,7 +85,7 @@ if (-not $python) { Fail "Python isn't installed.`n`nInstall Python 3.11 or newe
 $stamp = Join-Path $Root '.riddim-deps'
 New-Item -ItemType Directory -Force -Path $stamp | Out-Null
 
-# 3a. npm packages, only when package-lock.json changed.
+# 4a. npm packages, only when package-lock.json changed.
 $lock = Join-Path $Root 'package-lock.json'
 $npmStamp = Join-Path $stamp 'npm.sha'
 if (-not (Test-Path (Join-Path $Root 'node_modules')) -or -not (Test-Path $npmStamp) -or (Get-Content $npmStamp) -ne (Hash $lock)) {
@@ -66,7 +95,7 @@ if (-not (Test-Path (Join-Path $Root 'node_modules')) -or -not (Test-Path $npmSt
     Hash $lock | Set-Content $npmStamp
 }
 
-# 3b. Python environment for the backend, only when requirements.txt changed.
+# 4b. Python environment for the backend, only when requirements.txt changed.
 $venv = Join-Path $Root 'backend\.venv'
 $venvPy = Join-Path $venv 'Scripts\python.exe'
 $req = Join-Path $Root 'backend\requirements.txt'
@@ -84,7 +113,7 @@ if (-not (Test-Path $pyStamp) -or (Get-Content $pyStamp) -ne (Hash $req)) {
     Hash $req | Set-Content $pyStamp
 }
 
-# 4. Run. The desktop shell starts the backend with this Python.
+# 5. Run. The desktop shell starts the backend with this Python.
 $env:RIDDIM_PYTHON = $venvPy
 # A previous run that didn't shut down cleanly can leave the dev server (5193)
 # or backend (5178) holding its port. Stop only processes listening on those ports.
@@ -100,5 +129,6 @@ Get-Process riddim -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAct
 Write-Host 'Starting Riddim...'
 npm run tauri dev
 $code = $LASTEXITCODE
+$launchLock.ReleaseMutex()
 Stop-Transcript | Out-Null
 if ($code -ne 0) { Fail "Riddim stopped with an error. See $Log" }

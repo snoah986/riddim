@@ -101,8 +101,14 @@ pub fn run() {
             app.manage(Backend(Mutex::new(spawn_backend(&handle))));
 
             // Start with Windows by default, once. Settings can turn it off later.
-            let first_run_marker = app.path().app_config_dir()?.join(".autostart-set");
-            if !first_run_marker.exists() {
+            // Only for an installed (release) build: a dev build started at
+            // sign-in has no dev server to load, so it would sit broken in the
+            // tray and hold the single-instance lock. Undo any dev entry made
+            // by earlier versions.
+            let first_run_marker = app.path().app_config_dir()?.join(".autostart-set-release");
+            if cfg!(debug_assertions) {
+                let _ = app.autolaunch().disable();
+            } else if !first_run_marker.exists() {
                 let _ = app.autolaunch().enable();
                 let _ = std::fs::create_dir_all(first_run_marker.parent().unwrap());
                 let _ = std::fs::write(&first_run_marker, b"1");
