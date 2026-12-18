@@ -4,6 +4,13 @@
   import Icon from './Icon.svelte';
   import { conn, probe } from '../lib/stores/connection.svelte.js';
   import { go } from '../lib/stores/ui.svelte.js';
+
+  // Toasts sit just above the banner while it shows.
+  $effect(() => {
+    const showing = !conn.engine || !conn.online;
+    document.documentElement.style.setProperty('--banner-h', showing ? '50px' : '0px');
+    return () => document.documentElement.style.removeProperty('--banner-h');
+  });
 </script>
 
 {#if !conn.engine}
@@ -22,14 +29,14 @@
 
 <style>
   .banner {
-    position: fixed; top: calc(var(--titlebar-h) + 6px); left: 50%; transform: translateX(-50%); z-index: 40;
+    position: fixed; bottom: calc(var(--player-h) + var(--player-gap) * 2 + 4px); left: 50%; transform: translateX(-50%); z-index: 40;
     display: flex; align-items: center; gap: var(--s3);
     padding: 6px 6px 6px var(--s4); border-radius: var(--r-pill);
     background-color: rgb(20 20 22 / 0.88); box-shadow: var(--shadow-float);
     font-size: 13.5px; color: var(--text-1); white-space: nowrap;
     animation: drop var(--t-panel) var(--ease-spring);
   }
-  @keyframes drop { from { opacity: 0; transform: translate(-50%, -8px); } }
+  @keyframes drop { from { opacity: 0; transform: translate(-50%, 8px); } }
   .dot { width: 8px; height: 8px; border-radius: 50%; }
   .dot.warn { background: #ffb44d; box-shadow: 0 0 10px #ffb44d; animation: blink 1.4s ease-in-out infinite; }
   @keyframes blink { 50% { opacity: 0.35; } }
