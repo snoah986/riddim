@@ -115,7 +115,10 @@
       {/each}
 
       {#if !search.loading && !songs.length && !(r && (r.albums.length || r.artists.length || r.playlists.length))}
-        <p class="muted">No results for “{search.query}”.</p>
+        <div class="noresults">
+          <p class="muted">No results for “{search.query}”. Check the spelling or try fewer words.</p>
+          <button class="btn-pill btn-glass" onclick={() => { setQuery(''); document.querySelector('[data-search-input]')?.focus(); }}>Clear search</button>
+        </div>
       {/if}
     {/if}
   {/if}
@@ -162,6 +165,7 @@
     opacity: 0; transform: translateY(8px); transition: opacity var(--t-fast), transform var(--t-page) var(--ease-spring);
   }
   .top:hover .bigplay { opacity: 1; transform: none; }
+  .noresults { display: grid; justify-items: start; gap: var(--s3); }
   .list, .rows { display: grid; gap: 2px; align-content: start; }
 
   .cards { display: grid; grid-auto-flow: column; grid-auto-columns: calc((100cqi - (var(--cols) - 1) * var(--s5)) / var(--cols)); gap: var(--s5); overflow-x: auto; padding-bottom: var(--s2); scroll-snap-type: x proximity; scrollbar-width: none; }

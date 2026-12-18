@@ -5,6 +5,8 @@
 // same-origin. Packaged (Tauri): the page origin is tauri.localhost, which the
 // backend's CORS list allows, so we call 127.0.0.1:5178 directly.
 
+import { engineLost, engineReached } from './stores/connection.svelte.js';
+
 const isTauri = typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window);
 // In `tauri dev` the page is served by Vite (127.0.0.1:5193), whose proxy reaches the
 // backend same-origin; calling 5178 directly from there is blocked by the backend's CORS list.
@@ -41,12 +43,16 @@ async function request(method, path, { body, query, signal, timeout = 20000 } = 
     });
   } catch (err) {
     if (err?.name === 'AbortError' && signal?.aborted) throw err;
+    // A refused connection (not a slow answer) means the engine has stopped.
+    if (!(ctl.signal.aborted)) engineLost();
     throw new ApiError('Riddim can’t reach its engine. It may still be starting.', 0, null);
   } finally {
     clearTimeout(timer);
   }
   let data = null;
   const text = await res.text();
+  // Dev only: Vite's proxy answers an empty 5xx when Flask is not running.
+  if (import.meta.env.DEV && res.status >= 500 && !text) engineLost(); else engineReached();
   try { data = text ? JSON.parse(text) : null; } catch { data = null; }
   if (!res.ok) throw new ApiError(friendly(res.status, data), res.status, data);
   return data;

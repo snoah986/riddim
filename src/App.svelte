@@ -22,6 +22,8 @@
   import Party from './pages/Party.svelte';
   import PartyConfirm from './components/PartyConfirm.svelte';
   import ShortcutSheet from './components/ShortcutSheet.svelte';
+  import ConnectionBanner from './components/ConnectionBanner.svelte';
+  import { onReconnect } from './lib/stores/connection.svelte.js';
   import { party, togglePartyMode, initParty, onTrackChange } from './lib/stores/party.svelte.js';
   import { settingsUi, openSettings, prefs } from './lib/stores/settings.svelte.js';
   import { np, toggleNowPlaying, toggleTheatre, openNowPlaying } from './lib/stores/nowplaying.svelte.js';
@@ -44,15 +46,19 @@
   onMount(() => {
     boot();
     initParty();
+    // When the engine comes back after a drop, refresh what the sidebar shows.
+    const off = onReconnect(() => { loadPlaylists(); if (session.authenticated) loadLikes(); });
+    // Pause CSS animation while the window is hidden (spec §2: motion pauses when hidden).
+    const vis = () => { if (document.hidden) document.documentElement.dataset.hidden = ''; else delete document.documentElement.dataset.hidden; };
+    document.addEventListener('visibilitychange', vis);
     // Tray menu (Tauri): Play / pause, Next, Previous.
-    if (!('__TAURI_INTERNALS__' in window)) return;
     let unlisten;
-    import('@tauri-apps/api/event').then(({ listen }) => listen('tray-command', (e) => {
+    if ('__TAURI_INTERNALS__' in window) import('@tauri-apps/api/event').then(({ listen }) => listen('tray-command', (e) => {
       if (e.payload === 'playpause') togglePlay();
       else if (e.payload === 'next') next();
       else if (e.payload === 'previous') previous();
     })).then((fn) => (unlisten = fn));
-    return () => unlisten?.();
+    return () => { unlisten?.(); off(); document.removeEventListener('visibilitychange', vis); };
   });
 
   // Party mode: tell the room as soon as the song changes.
@@ -162,7 +168,8 @@
   <div class="boot">
     <img src="/riddim-mark.svg" alt="" width="56" height="56" />
     <p>Starting Riddim’s engine…</p>
-    <small>If this doesn’t go away, the backend isn’t running on port 5178.</small>
+    <small>This normally takes a few seconds. If it doesn’t go away, quit Riddim from the tray and open it again.</small>
+    <button class="btn-pill btn-glass" onclick={boot}>Try again</button>
   </div>
 {:else}
   <div class="shell" class:panel-open={ui.panelOpen} class:pinned={panelPinned}>
@@ -192,6 +199,7 @@
   {#if settingsUi.open}<SettingsSheet />{/if}
   {#if party.confirmOff}<PartyConfirm />{/if}
   {#if ui.shortcutsOpen}<ShortcutSheet />{/if}
+  {#if session.phase === 'app'}<ConnectionBanner />{/if}
 {/if}
 
 <ContextMenu />
@@ -201,7 +209,8 @@
 <style>
   .boot { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: var(--s3); color: var(--text-2); z-index: 1; }
   .boot img { animation: breathe 1.8s ease-in-out infinite; }
-  .boot small { color: var(--text-3); }
+  .boot small { color: var(--text-3); max-width: 44ch; text-align: center; }
+  .boot button { margin-top: var(--s2); }
   @keyframes breathe { 50% { transform: scale(1.06); opacity: 0.8; } }
 
   .shell {

@@ -16,7 +16,14 @@ export const session = $state({
 
 const SKIP_KEY = 'riddim.skippedSignIn';
 
+let booting = false;
 export async function boot() {
+  if (booting) return;
+  booting = true;
+  try { await bootOnce(); } finally { booting = false; }
+}
+
+async function bootOnce() {
   for (let attempt = 0; attempt < 40; attempt++) {
     try {
       const health = await api.health();
