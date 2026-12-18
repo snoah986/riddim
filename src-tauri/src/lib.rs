@@ -51,6 +51,8 @@ fn spawn_backend(app: &AppHandle) -> Option<Child> {
         c
     };
     cmd.env("YTM_BACKEND_PORT", BACKEND_PORT.to_string());
+    // Lets the backend leave with the shell even after it restarted itself to update.
+    cmd.env("RIDDIM_SHELL_PID", std::process::id().to_string());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

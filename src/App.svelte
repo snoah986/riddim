@@ -25,6 +25,7 @@
   import { settingsUi, openSettings, prefs } from './lib/stores/settings.svelte.js';
   import { np, toggleNowPlaying, toggleTheatre } from './lib/stores/nowplaying.svelte.js';
   import { session, boot } from './lib/stores/session.svelte.js';
+  import { initUpdates } from './lib/stores/update.svelte.js';
   import { loadPlaylists, loadFavoriteArtists } from './lib/stores/library.svelte.js';
   import { ui, nav, go, goBack, goForward, togglePanel } from './lib/stores/ui.svelte.js';
   import {
@@ -43,6 +44,7 @@
   onMount(() => {
     boot();
     initParty();
+    initUpdates();
     // Tray menu (Tauri): Play / pause, Next, Previous.
     if (!('__TAURI_INTERNALS__' in window)) return;
     let unlisten;
