@@ -4,7 +4,8 @@
 //! * Starts the Flask backend when Riddim opens and stops it on Quit.
 //!   Release: the PyInstaller build bundled under `resources/backend/`.
 //!   Debug: `python backend/app.py` from the repo (or set RIDDIM_PYTHON).
-//! * Close (X) hides to the tray; music keeps playing. Quit lives in the tray.
+//! * Close (X) quits, stopping the backend too. Optional setting: X hides to
+//!   the tray and music keeps playing; Quit then lives in the tray.
 //! * Starts with Windows (minimised to the tray) by default; switchable later
 //!   in Settings via the autostart plugin.
 //! * Media keys and the Windows media overlay come from WebView2's
@@ -69,6 +70,19 @@ fn spawn_backend(app: &AppHandle) -> Option<Child> {
 fn stop_backend(app: &AppHandle) {
     if let Some(state) = app.try_state::<Backend>() {
         if let Some(mut child) = state.0.lock().unwrap().take() {
+            // Kill the whole tree, not just the direct child: a venv python.exe
+            // is a launcher that runs the real interpreter as its own child,
+            // and the backend starts helpers (tunnel, Chrome login). Killing
+            // only the top process left those running after Quit.
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                let _ = Command::new("taskkill")
+                    .args(["/PID", &child.id().to_string(), "/T", "/F"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .status();
+            }
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -83,9 +97,10 @@ fn show_main(app: &AppHandle) {
     }
 }
 
-static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(true);
+// X quits unless Settings › Window › "Keep playing in the tray" is on.
+static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(false);
 
-/// Settings › Window › "Close to tray".
+/// Settings › Window › "Keep playing in the tray when closed".
 #[tauri::command]
 fn set_close_to_tray(enabled: bool) {
     CLOSE_TO_TRAY.store(enabled, Ordering::Relaxed);
@@ -155,8 +170,8 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // X hides to the tray; music keeps playing.
-            // Settings › Window can turn this off, so X quits instead.
+            // X quits Riddim (and its backend). With Settings › Window ›
+            // "Keep playing in the tray" on, X hides to the tray instead.
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 if CLOSE_TO_TRAY.load(Ordering::Relaxed) {
