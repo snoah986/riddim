@@ -18,12 +18,19 @@ function shape(lines, duration, extra = {}) {
  * @param {{videoId?:string,id?:string,title?:string,artist?:string}} track
  * @param {number} seconds  song length, 0 when unknown
  * @param {(path:string, options?:object) => Promise<any>} request  the phone client
+ * @param {(moved: any) => void} [onMoved]  gets the lyrics again once they're moved to a video intro
  */
-export async function loadPhoneLyrics(track, seconds, request) {
+export async function loadPhoneLyrics(track, seconds, request, onMoved) {
   const id = track.videoId || track.id;
   // Saved words play offline too.
   // A longer music-video upload: move the words to where the song starts.
-  const align = (result) => alignToUpload(result, track, (q) => request('/api/video-offset?' + new URLSearchParams(q), { retry: false, timeout: 20000 }));
+  // It runs after the words are on screen and moves them in place.
+  const align = (result) => {
+    alignToUpload(result, track, (q) => request('/api/video-offset?' + new URLSearchParams(q), { retry: false, timeout: 25000 }))
+      .then((r) => { if (r.shift) onMoved?.({ ...r }); })
+      .catch(() => {});
+    return result;
+  };
   const saved = await cacheGet('lyrics:' + id).catch(() => null);
   if (saved && saved.lines && saved.lines.length) {
     const result = shape(saved.lines, seconds, lengths(saved));

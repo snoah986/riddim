@@ -12,6 +12,7 @@
 //     plain: string }
 
 import { get } from './api.js';
+import { diag } from './diag.js';
 
 /** A gap at least this long between lines shows the breathing dots. */
 export const GAP_DOTS_SECONDS = 4;
@@ -129,38 +130,77 @@ function query(track) {
   };
 }
 
-/**
- * Load the best lyrics for a track.
- * @param {{videoId:string,title:string,artist:string,duration?:number,source?:string}} track
- * @param {AbortSignal} [signal]
- */
-export async function loadLyrics(track, signal) {
-  const q = query(track);
+function toWordResult(k, track) {
+  if (!k || !Array.isArray(k.lines) || !k.lines.length) return null;
+  const lines = finishLines(k.lines, track.duration);
+  if (!lines.some((l) => l.words)) return null;
+  return { mode: 'word', precise: !!k.precise, source: k.source || 'karaoke', lines, plain: '', ...lengths(k) };
+}
 
-  // 1. Word timing.
-  try {
-    const k = await get('/api/karaoke-lyrics', q, { signal, timeout: 15000 });
-    if (k && Array.isArray(k.lines) && k.lines.length) {
-      const lines = finishLines(k.lines, track.duration);
-      if (lines.some((l) => l.words)) {
-        return alignToUpload({ mode: 'word', precise: !!k.precise, source: k.source || 'karaoke', lines, plain: '', ...lengths(k) }, track, (q) => get('/api/video-offset', q, { signal, timeout: 20000 }));
-      }
-    }
-  } catch (err) {
-    if (err?.name === 'AbortError') throw err;
-    // fall through to line lyrics
-  }
-
-  // 2/3. Line timing, then plain text.
-  const l = await get('/api/lyrics', q, { signal, timeout: 15000 });
+function toLineResult(l, track) {
   if (l?.instrumental) return { mode: 'instrumental', precise: false, source: '', lines: [], plain: '' };
   if (l?.synced && Array.isArray(l.lines) && l.lines.length) {
     const lines = finishLines(l.lines, track.duration);
-    if (lines.length) return alignToUpload({ mode: 'line', precise: !l.estimated, source: l.source || '', lines, plain: l.text || '', ...lengths(l) }, track, (q) => get('/api/video-offset', q, { signal, timeout: 20000 }));
+    if (lines.length) return { mode: 'line', precise: !l.estimated, source: l.source || '', lines, plain: l.text || '', ...lengths(l) };
   }
   const plain = String(l?.text || '').trim();
   if (plain) return { mode: 'plain', precise: false, source: l.source || '', lines: [], plain };
   return { mode: 'none', precise: false, source: '', lines: [], plain: '' };
+}
+
+/**
+ * Load the best lyrics for a track.
+ *
+ * Word timing (/api/karaoke-lyrics) can take a while on a song's first play,
+ * because it asks several services in turn. So line lyrics (/api/lyrics) are
+ * fetched at the same time and handed to `onEarly` as soon as they arrive;
+ * the word-timed version replaces them when it's ready. Lining the words up
+ * with a music-video intro also happens after they're on screen, and the
+ * moved lyrics arrive through `onEarly` too.
+ * @param {{videoId:string,title:string,artist:string,duration?:number,source?:string}} track
+ * @param {AbortSignal} [signal]
+ * @param {(early: any) => void} [onEarly]
+ */
+export async function loadLyrics(track, signal, onEarly) {
+  const q = query(track);
+  const t0 = performance.now();
+  const ms = () => `${Math.round(performance.now() - t0)} ms`;
+  const failed = new Set();
+  const quiet = (what) => (err) => {
+    if (err?.name === 'AbortError') throw err;
+    failed.add(what);
+    diag('lyrics', `${what} failed after ${ms()}: ${err?.message || err}`);
+    return null;
+  };
+
+  const lineJob = get('/api/lyrics', q, { signal, timeout: 20000 }).then((l) => toLineResult(l, track)).catch(quiet('line lyrics'));
+  const wordJob = get('/api/karaoke-lyrics', q, { signal, timeout: 35000 }).then((k) => toWordResult(k, track)).catch(quiet('word timing'));
+
+  let settled = false;
+  lineJob.then((r) => {
+    diag('lyrics', `line lyrics: ${r?.mode || 'none'} after ${ms()}`);
+    if (!settled && r && r.mode === 'line' && !signal?.aborted) onEarly?.(r);
+  }).catch(() => {});
+
+  const word = await wordJob;
+  diag('lyrics', `word timing: ${word ? `${word.source}${word.precise ? '' : ' (estimated)'}` : 'none'} after ${ms()}`);
+  const line = await lineJob;
+  settled = true;
+  if (!word && !line && failed.size === 2) throw new Error('Lyrics requests failed');
+  const result = word || line || { mode: 'none', precise: false, source: '', lines: [], plain: '' };
+  // Word timing errored (rather than finding nothing): don't keep this answer
+  // for good, so the next look tries word timing again.
+  if (!word && failed.has('word timing')) result.partial = true;
+  if (result.lines.length) {
+    alignToUpload(result, track, (o) => get('/api/video-offset', o, { signal, timeout: 25000 }))
+      .then((r) => {
+        if (!r.shift || signal?.aborted) return;
+        diag('lyrics', `moved ${r.shift.toFixed(2)} s for this upload's intro`);
+        onEarly?.({ ...r }); // a fresh object, so the player picks the moved times up
+      })
+      .catch(() => {});
+  }
+  return result;
 }
 
 // ---- lining the words up with this upload -------------------------------------

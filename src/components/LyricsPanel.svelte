@@ -1,5 +1,6 @@
 <script>
   // Lyrics with loading / empty / error states. Used by the side panel and Now Playing.
+  import { untrack } from 'svelte';
   import WordLyrics from './WordLyrics.svelte';
   import LyricNudge from './LyricNudge.svelte';
   import { nudgeFor } from '../lib/stores/lyricsync.svelte.js';
@@ -27,7 +28,9 @@
     seek(Math.max(0, seconds + shift()));
     if (!player.playing) togglePlay();
   }
-  $effect(() => { ensureLyrics(track); });
+  // Only the song should re-run this: the store's own status changes must not
+  // (that would retry in a tight loop after an error).
+  $effect(() => { const t = track; untrack(() => ensureLyrics(t)); });
 
   const data = $derived(lyrics.trackId === track?.videoId ? lyrics.data : null);
   const hint = $derived(
