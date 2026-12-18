@@ -9,7 +9,7 @@
     backend, loadBackendSettings, saveBackendSetting,
   } from '../lib/stores/settings.svelte.js';
   import { sound, setAutoplay, setSmartShuffle, setLevelling } from '../lib/stores/sound.svelte.js';
-  import { player, setTransition } from '../lib/stores/player.svelte.js';
+  import { player, setTransition, setDjRadio } from '../lib/stores/player.svelte.js';
   import { session, signOut, showWelcome } from '../lib/stores/session.svelte.js';
   import { go, toast } from '../lib/stores/ui.svelte.js';
   import { post } from '../lib/api.js';
@@ -71,11 +71,15 @@
           {@render seg([['high', 'High'], ['medium', 'Medium'], ['low', 'Data saver']], backend.quality, (v) => saveBackendSetting({ quality: v }))}
         </div>
         <div class="item">
-          <div><strong>Song transitions</strong><small>Gapless joins albums seamlessly; crossfade blends songs.</small></div>
-          {@render seg([['gapless', 'Gapless'], ['crossfade', 'Crossfade']], player.transition, (v) => setTransition(v))}
+          <div><strong>Song transitions</strong><small>Gapless joins albums seamlessly; crossfade blends songs; DJ mix finds the beat and mixes on the bar.</small></div>
+          {@render seg([['gapless', 'Gapless'], ['crossfade', 'Crossfade'], ['dj', 'DJ mix']], player.transition, (v) => setTransition(v))}
         </div>
         <div class="item">
-          <div><strong>Autoplay</strong><small>When the queue ends, keep playing similar songs.</small></div>
+          <div><strong>DJ mix on radio</strong><small>Radio stations always beat-match from one song into the next.</small></div>
+          {@render toggle(player.djRadio, setDjRadio, 'DJ mix on radio')}
+        </div>
+        <div class="item">
+          <div><strong>Autoplay</strong><small>Play any song on its own and similar songs keep coming, without end.</small></div>
           {@render toggle(sound.autoplay, setAutoplay, 'Autoplay')}
         </div>
         <div class="item">

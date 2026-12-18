@@ -24,9 +24,11 @@
   import ShortcutSheet from './components/ShortcutSheet.svelte';
   import ConnectionBanner from './components/ConnectionBanner.svelte';
   import { onReconnect } from './lib/stores/connection.svelte.js';
+  // Endless radio: keeps similar songs queued behind a lone song or a station.
+  import './lib/stores/radio.svelte.js';
   import { party, togglePartyMode, initParty, onTrackChange } from './lib/stores/party.svelte.js';
   import { settingsUi, openSettings, prefs } from './lib/stores/settings.svelte.js';
-  import { np, toggleNowPlaying, toggleTheatre, openNowPlaying } from './lib/stores/nowplaying.svelte.js';
+  import { np, toggleNowPlaying, toggleTheatre, openNowPlaying, toggleTheatreQueue } from './lib/stores/nowplaying.svelte.js';
   import { session, boot } from './lib/stores/session.svelte.js';
   import { initUpdates } from './lib/stores/update.svelte.js';
   import { loadPlaylists, loadFavoriteArtists, playlistDialog } from './lib/stores/library.svelte.js';
@@ -145,7 +147,7 @@
       case 's': case 'S': toggleShuffle(); break;
       case 'r': case 'R': cycleRepeat(); break;
       case 'l': case 'L': toggleLike(); break;
-      case 'q': case 'Q': togglePanel('queue'); break;
+      case 'q': case 'Q': if (np.open && np.theatre) toggleTheatreQueue(); else togglePanel('queue'); break;
       case 'y': case 'Y': togglePanel('lyrics'); break;
       case 'f': case 'F': toggleNowPlaying(); break;
       case 't': case 'T': toggleTheatre(); break;

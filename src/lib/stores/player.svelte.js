@@ -2,6 +2,8 @@
 // listen recording and the OS media controls (media keys, Windows overlay).
 import { api, apiUrl } from '../api.js';
 import { AudioEngine } from '../audio/engine.js';
+import { analyseUrl, cachedAnalysis } from '../audio/beatgrid.js';
+import { planTransition } from '../audio/djplan.js';
 import { applyArtwork, resetTheme } from './theme.svelte.js';
 import { toast } from './ui.svelte.js';
 import { art } from '../format.js';
@@ -24,22 +26,43 @@ export const player = $state({
   muted: false,
   shuffle: !!prefs.shuffle,
   repeat: prefs.repeat || 'off',            // off | all | one
-  transition: prefs.transition || 'gapless',// gapless | crossfade
-  crossfadeSeconds: prefs.crossfadeSeconds ?? 6,
+  transition: prefs.transition || 'gapless',// gapless | crossfade | dj
+  crossfadeSeconds: prefs.crossfadeSeconds ?? 8,
+  djRadio: prefs.djRadio ?? true,           // radio always mixes like a DJ
+  radio: null,               // { seedId, title, artist, auto } while a station plays
+  skip: null,                // last skip by the listener (radio learns from it)
+  nextMix: null,             // { kind, fromBpm, toBpm } for the coming DJ transition
   liked: new Set(),
 });
+
+/** The transition the engine uses right now. */
+export const mixMode = () => (player.radio && player.djRadio ? 'dj' : player.transition);
+function applyMode() { engine.setMode(mixMode(), player.crossfadeSeconds); }
 
 export const current = () => player.queue[player.index] || null;
 
 engine.setVolume(player.volume);
-engine.setMode(player.transition, player.crossfadeSeconds);
+applyMode();
 
 function savePrefs() {
   localStorage.setItem(PREFS_KEY, JSON.stringify({
     volume: player.volume, shuffle: player.shuffle, repeat: player.repeat,
     transition: player.transition, crossfadeSeconds: player.crossfadeSeconds,
+    djRadio: player.djRadio,
   }));
 }
+
+const isYouTube = (t) => !!t && (t.source || 'youtube') === 'youtube' && !!t.videoId;
+/** A lone song keeps going as a radio station (Autoplay decides for auto ones). */
+function radioFor(list, opts) {
+  if (opts && 'radio' in opts) return opts.radio;
+  if (list.length === 1 && isYouTube(list[0])) {
+    const t = list[0];
+    return { seedId: t.videoId, title: t.title || '', artist: t.artist || '', auto: true };
+  }
+  return null;
+}
+function setRadio(r) { player.radio = r; applyMode(); }
 
 // ---- stream URLs -----------------------------------------------------------
 const urlCache = new Map();   // key → { url, at }
@@ -67,9 +90,10 @@ let loadSeq = 0;
 let listenTimer = null;
 let listenedFor = null;
 
-export async function playQueue(tracks, startIndex = 0) {
+export async function playQueue(tracks, startIndex = 0, opts) {
   const list = tracks.filter(Boolean);
   if (!list.length) return;
+  setRadio(radioFor(list, opts));
   player.original = null;
   player.queue = list;
   player.index = Math.min(Math.max(0, startIndex), list.length - 1);
@@ -78,6 +102,21 @@ export async function playQueue(tracks, startIndex = 0) {
 }
 
 export async function playTrack(track) { await playQueue([track], 0); }
+
+/** Start an endless radio station from any song. */
+export async function startRadio(track) {
+  if (!isYouTube(track)) { toast('Radio works with YouTube Music songs.'); return; }
+  await playQueue([track], 0, { radio: { seedId: track.videoId, title: track.title || '', artist: track.artist || '', auto: false } });
+}
+
+export function stopRadio() {
+  if (!player.radio) return;
+  setRadio(null);
+  // Leave what's queued; only the endless top-up stops.
+  toast('Radio stopped. The queue plays out.');
+}
+
+export function setDjRadio(on) { player.djRadio = !!on; applyMode(); savePrefs(); }
 
 /** Play a list in a fresh random order without changing the shuffle preference. */
 export async function playShuffled(tracks) {
@@ -88,6 +127,7 @@ export async function playShuffled(tracks) {
     const j = Math.floor(Math.random() * (i + 1));
     [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
   }
+  setRadio(null);
   player.original = null;
   player.queue = shuffled;
   player.index = 0;
@@ -123,6 +163,32 @@ function onTrackStart(track) {
   updateMediaSession(track);
   scheduleListen(track);
   preparedFor = null;
+  player.nextMix = null;
+  if (mixMode() === 'dj') analyse(track).then(tryPlan);
+}
+
+// ---- DJ mix: beat grids and the transition plan -------------------------------
+async function analyse(track) {
+  if (!track) return null;
+  const key = keyOf(track);
+  const hit = cachedAnalysis(key);
+  if (hit) return hit;
+  try { return await analyseUrl(key, await streamUrl(track)); }
+  catch { return null; }
+}
+
+/** Plan the coming transition once both songs' beat grids are known. */
+function tryPlan() {
+  if (mixMode() !== 'dj') return;
+  const cur = current(), nxt = upNext();
+  if (!cur || !nxt || !preparedFor || engine.preloadedToken !== preparedFor) return;
+  if (player.repeat === 'one') return;
+  const a = cachedAnalysis(keyOf(cur)), b = cachedAnalysis(keyOf(nxt));
+  if (!a || !b) return;
+  const plan = planTransition(a, b, { target: player.crossfadeSeconds });
+  engine.setPlan(preparedFor, plan);
+  plannedFor = preparedFor;
+  player.nextMix = plan ? { kind: plan.kind, fromBpm: Math.round(a.bpm), toBpm: Math.round(b.bpm) } : null;
 }
 
 export function togglePlay() {
@@ -131,8 +197,12 @@ export function togglePlay() {
   if (engine.el.paused) engine.play(); else engine.pause();
 }
 
-export function next() {
+export function next(opts) {
   if (!player.queue.length) return;
+  const cur = current();
+  if (opts?.user !== false && player.radio && cur) {
+    player.skip = { videoId: cur.videoId, artist: cur.artist, title: cur.title, at: engine.el.currentTime || 0, n: (player.skip?.n || 0) + 1 };
+  }
   if (player.index < player.queue.length - 1) player.index += 1;
   else if (player.repeat === 'all') player.index = 0;
   else return;
@@ -161,8 +231,9 @@ export function toggleMute() { player.muted = !player.muted; engine.setMuted(pla
 export function setTransition(mode, seconds = player.crossfadeSeconds) {
   player.transition = mode;
   player.crossfadeSeconds = seconds;
-  engine.setMode(mode, seconds);
+  applyMode();
   savePrefs();
+  if (mixMode() === 'dj') { analyse(current()).then(tryPlan); }
 }
 
 export function toggleShuffle() {
@@ -232,6 +303,7 @@ export function moveItem(from, to) {
 }
 
 export function clearUpNext() {
+  setRadio(null);
   player.queue = player.queue.slice(0, player.index + 1);
   player.original = null;
   engine.clearPreload();
@@ -251,6 +323,7 @@ export async function restoreSession({ queue, index, position = 0, playing = fal
 
 // ---- gapless preparation -----------------------------------------------------
 let preparedFor = null;
+let plannedFor = null;
 const PRELOAD_AT = 40; // seconds before the end
 
 function upNext() {
@@ -267,12 +340,21 @@ async function maybePreload() {
   if (!nxt) return;
   const remaining = (engine.el.duration || 0) - engine.el.currentTime;
   const token = keyOf(nxt) + '#next';
-  if (preparedFor === token) return;
+  if (preparedFor === token) {
+    // A preload held back during a mix lands later: plan once it has.
+    if (plannedFor !== token && mixMode() === 'dj' && engine.preloadedToken === token) tryPlan();
+    return;
+  }
   // Resolve the URL early (extraction can take a few seconds), load the audio later.
   if (remaining > PRELOAD_AT) { streamUrl(nxt).catch(() => {}); return; }
   preparedFor = token;
   try { engine.preload(await streamUrl(nxt), token); }
-  catch { preparedFor = null; }
+  catch { preparedFor = null; return; }
+  if (mixMode() === 'dj') {
+    await analyse(current());
+    await analyse(nxt);
+    if (preparedFor === token) tryPlan();
+  }
 }
 
 engine.addEventListener('advance', () => {
@@ -288,7 +370,7 @@ engine.addEventListener('advance', () => {
 
 engine.addEventListener('ended', () => {
   if (player.repeat === 'one') { engine.seek(0); engine.play(); return; }
-  if (player.index < player.queue.length - 1 || player.repeat === 'all') next();
+  if (player.index < player.queue.length - 1 || player.repeat === 'all') next({ user: false });
   else { player.playing = false; }
 });
 
@@ -311,7 +393,7 @@ engine.addEventListener('deckerror', (e) => {
   const track = current();
   if (track) urlCache.delete(keyOf(track));
   toast(track ? `Couldn’t play “${track.title}”. Skipping.` : 'Playback failed.');
-  next();
+  next({ user: false });
 });
 
 // ---- listen history (feeds Home shelves and stats) ---------------------------
@@ -400,6 +482,7 @@ if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
 export function stopAll() {
   engine.pause();
   engine.clearPreload();
+  setRadio(null);
   player.queue = [];
   player.index = -1;
   resetTheme();

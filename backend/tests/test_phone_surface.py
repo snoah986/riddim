@@ -45,6 +45,17 @@ def test_paired_phone_reaches_the_lyrics_routes(client, path):
     assert response.status_code not in (401, 403)
 
 
+def test_unpaired_tunnel_callers_cannot_ask_for_a_radio_mix(client):
+    response = client.get("/api/mix/dQw4w9WgXcQ", headers=TUNNEL)
+    assert response.status_code == 401
+
+
+def test_paired_phone_can_ask_for_a_radio_mix(client):
+    # Only the gate is under test: without a YouTube client the route answers 502.
+    response = client.get("/api/mix/dQw4w9WgXcQ", headers={**TUNNEL, "X-Remote-Token": "paired-token"})
+    assert response.status_code not in (401, 403)
+
+
 def test_other_desktop_routes_stay_locked(client):
     response = client.get("/api/settings", headers={**TUNNEL, "X-Remote-Token": "paired-token"})
     assert response.status_code == 403

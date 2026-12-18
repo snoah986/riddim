@@ -1,12 +1,13 @@
 <script>
   // The song menu (also on long-press of any song) and the Play on sheet.
   import Icon from '../../components/Icon.svelte';
-  import { S, runSheet, closeSheet, setPlayTarget } from '../lib/app.svelte.js';
+  import { S, runSheet, closeSheet, setPlayTarget, setDj } from '../lib/app.svelte.js';
 
   const MORE = [
     ['download', 'download', 'Download this song'],
     ['phone', 'phone', 'Play on this phone'],
     ['desktop', 'computer', 'Play on computer'],
+    ['radio', 'radio', 'Start radio'],
     ['queue', 'plus', 'Add to queue'],
     ['upnext', 'queue', 'Up next'],
     ['lyrics', 'lyrics', 'Lyrics'],
@@ -22,7 +23,7 @@
       <div class="handle"></div>
       {#if S.sheetTrack}<p class="sheet-title ellipsis">{S.sheetTrack.title}</p>{/if}
       {#each MORE as [action, icon, label]}
-        {#if action !== 'desktop' || S.token}
+        {#if (action !== 'desktop' && action !== 'radio') || S.token}
           <button class="sheet-row" role="menuitem" onclick={() => runSheet(action)}><Icon name={icon} size={21} /><span class="grow">{label}</span></button>
         {/if}
       {/each}
@@ -39,6 +40,18 @@
           <Icon name="computer" size={22} /><span class="grow">Computer</span>{#if S.playTarget === 'desktop'}<Icon name="check" size={20} stroke={2.6} />{/if}
         </button>
       {/if}
+      <button class="sheet-row" role="switch" aria-checked={S.dj} onclick={() => setDj(!S.dj)}>
+        <Icon name="radio" size={22} /><span class="grow">DJ transitions<small class="hint">Beat-matched mixes between songs on this phone</small></span>
+        <span class="switch" class:on={S.dj}><span></span></span>
+      </button>
     </div>
   {/if}
 {/if}
+
+<style>
+  .hint { display: block; font-size: 12px; font-weight: 500; opacity: 0.6; margin-top: 2px; }
+  .switch { width: 42px; height: 25px; border-radius: 999px; background: rgb(255 255 255 / 0.18); position: relative; flex: none; transition: background 200ms; }
+  .switch span { position: absolute; top: 3px; left: 3px; width: 19px; height: 19px; border-radius: 50%; background: #fff; transition: transform 240ms; }
+  .switch.on { background: var(--accent); }
+  .switch.on span { transform: translateX(17px); }
+</style>

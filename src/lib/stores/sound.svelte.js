@@ -59,6 +59,7 @@ export function setRate(r) { sound.rate = Math.round(r * 20) / 20; engine.setRat
 let autoplayFor = null;
 async function topUp() {
   if (!sound.autoplay || player.repeat !== 'off') return;
+  if (player.radio) return;   // a radio station keeps itself going
   const cur = current();
   if (!cur || (cur.source && cur.source !== 'youtube')) return;
   const left = player.queue.length - 1 - player.index;

@@ -1,5 +1,5 @@
 // Right-click menus for tracks, cards and sidebar items.
-import { playNext, addToQueue, playTrack, toggleLike, player } from './stores/player.svelte.js';
+import { playNext, addToQueue, playTrack, toggleLike, startRadio, player } from './stores/player.svelte.js';
 import { toast } from './stores/ui.svelte.js';
 import { playlistSubmenuItems } from './stores/library.svelte.js';
 import { openArtist, openAlbum } from './nav.js';
@@ -11,6 +11,7 @@ export function trackMenu(track, { inPlayer = false } = {}) {
     !inPlayer && { label: 'Play', icon: 'play', run: () => playTrack(track) },
     !inPlayer && { label: 'Play next', icon: 'queue', run: () => playNext(track) },
     !inPlayer && { label: 'Add to queue', icon: 'plus', run: () => addToQueue(track) },
+    isYouTube && { label: 'Start radio', icon: 'radio', run: () => startRadio(track) },
     !inPlayer && { divider: true },
     isYouTube && { label: liked ? 'Remove from Liked' : 'Like', icon: 'heart', run: () => toggleLike(track) },
     isYouTube && { label: 'Add to playlist', icon: 'library', submenu: () => playlistSubmenuItems(track) },

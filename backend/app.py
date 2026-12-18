@@ -118,7 +118,9 @@ REMOTE_TOKEN_PREFIXES = ('/api/proxy/', '/api/stream-cache/', '/api/tracks/',
                          # Backdrop loops for the phone's Now screen.
                          '/api/media/', '/media/',
                          # A paired phone can play the SoundCloud source too.
-                         '/api/soundcloud/')
+                         '/api/soundcloud/',
+                         # Smart radio on the phone asks for songs like the one playing.
+                         '/api/mix/')
 
 # A phone on mobile data waits on the tunnel for every library read. Keep the
 # last good answer per key for two minutes so a reopen is instant; ?refresh=1

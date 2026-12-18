@@ -14,6 +14,9 @@ import { applyCover } from './theme.svelte.js';
 import { loadPhoneLyrics, cacheTrackLyrics } from './lyrics.js';
 import { partyActive, enterPartyMode as _enterParty, initParty, partyCleanup } from './party.svelte.js';
 import { queueAdd, resumeQueueOnBoot, fetchCover } from './downloads.svelte.js';
+import { analyseBytes, cachedAnalysis } from '../../lib/audio/beatgrid.js';
+import { planTransition, expectedIncoming, phaseCorrection, mixVolumes } from '../../lib/audio/djplan.js';
+import { createStation, noteStart, noteSkip, nextSeed, pickFresh } from '../../lib/radio.js';
 
 const EMPTY_STATE = () => ({ current_track: null, is_playing: false, current_time: 0, duration: 0, volume: 1, queue: [], lyrics: [] });
 
@@ -38,6 +41,8 @@ export const S = $state({
   localDuration: 0,
   localVolume: 1,
   playTarget: getItem('myriddim.playTarget') === 'desktop' ? 'desktop' : 'phone',
+  radio: null,              // { seedId, title, artist } while a station plays on the phone
+  dj: getItem('myriddim.dj') !== '0',   // DJ transitions between phone songs
   searchSource: getItem('myriddim.searchSource') === 'soundcloud' ? 'soundcloud' : 'youtube',
 
   // UI
@@ -649,6 +654,7 @@ export function runSheet(action) {
   if (action === 'download') { downloadCurrent(chosen); return; }
   if (action === 'phone') { setPlayTarget('phone'); if (track) playOnPhone(track, [track], 0); return; }
   if (action === 'desktop') { setPlayTarget('desktop'); if (chosen) send('play_track', chosen); return; }
+  if (action === 'radio') { startRadio(track); return; }
   if (action === 'queue') { if (!track) { showToast('Nothing is playing'); return; } send('queue_track', track); showToast('Added to queue'); return; }
   if (action === 'upnext') { openPlayer(); S.drawer = 'queue'; return; }
   if (action === 'lyrics') { openPlayer(); S.lyricsView = true; loadLyrics(nowTrack()); }
@@ -827,7 +833,7 @@ export async function playFromRow(item, contextList) {
   if (S.offlineTicks > 2) {
     const id = item.videoId || item.id;
     const stored = await idbGet('tracks', id).catch(() => null);
-    if (stored || useCloud()) { S.localQueue = [{ ...item, videoId: id }]; await playLocalIndex(0); return; }
+    if (stored || useCloud()) { S.localQueue = [{ ...item, videoId: id }]; setRadio(null); await playLocalIndex(0); return; }
     showToast('Not saved on this phone. Connect the player to stream it.');
     return;
   }
@@ -883,9 +889,9 @@ function cancelCrossfade() {
   fadeFinish = null;
   if (fadeTimer) { clearInterval(fadeTimer); fadeTimer = null; }
   const incoming = document.getElementById(activeDeck === 'a' ? 'fade-audio' : 'local-audio');
-  if (incoming) { try { incoming.pause(); incoming.removeAttribute('src'); incoming.dataset.vid = ''; incoming.volume = 1; } catch { /* ignore */ } }
+  if (incoming) { try { incoming.pause(); incoming.removeAttribute('src'); incoming.dataset.vid = ''; incoming.volume = 1; incoming.muted = false; incoming.playbackRate = 1; } catch { /* ignore */ } }
   const current = localAudio();
-  if (current) current.volume = 1;
+  if (current) { current.volume = 1; current.muted = false; }
 }
 function maybeCrossfade() {
   if (fading || !S.local) return;
@@ -895,11 +901,17 @@ function maybeCrossfade() {
   const audio = localAudio();
   const duration = Number(audio.duration);
   if (!Number.isFinite(duration) || duration <= 0 || audio.paused) return;
+  const plan = djPlan();
+  if (plan && duration - (audio.currentTime || 0) > 1) {
+    const t = audio.currentTime || 0;
+    if (t >= plan.outStart - DJ_PREROLL && t < plan.outStart + plan.mixLen * 0.5) startCrossfade(plan.mixLen, plan);
+    return;
+  }
   const remaining = duration - (audio.currentTime || 0);
   if (remaining > fade || remaining <= 0.2) return;
   startCrossfade(fade);
 }
-async function startCrossfade(seconds) {
+async function startCrossfade(seconds, plan = null) {
   const current = localAudio();
   const incoming = document.getElementById(activeDeck === 'a' ? 'fade-audio' : 'local-audio');
   const next = S.localQueue[S.localIndex + 1];
@@ -916,27 +928,14 @@ async function startCrossfade(seconds) {
     incoming.dataset.vid = id;
     incoming.src = url;
   }
+  if (plan) { startDjMix(current, incoming, next, id, url, revoke, plan); return; }
   incoming.volume = 0;
   incoming.muted = false;
   fadeDue = Date.now() + seconds * 1000 + 1000;
   try { await incoming.play(); } catch { fading = false; if (revoke) URL.revokeObjectURL(url); return; }
   const startedAt = performance.now();
   const fromVolume = current.volume || 1;
-  const finish = () => {
-    if (!fading) return;
-    fading = false; fadeFinish = null;
-    if (fadeTimer) { clearInterval(fadeTimer); fadeTimer = null; }
-    // Its song is now the live one; keep playing from the same spot.
-    try { current.pause(); current.currentTime = 0; current.volume = 1; current.removeAttribute('src'); } catch { /* ignore */ }
-    activeDeck = activeDeck === 'a' ? 'b' : 'a';
-    if (localUrl && localUrl !== url) URL.revokeObjectURL(localUrl);
-    localUrl = revoke ? url : null;
-    S.localIndex += 1;
-    S.local = { ...next, videoId: id };
-    incoming.volume = 1;
-    localSkips = 0;
-    renderLocalTransport(); render(); updateMediaSession(S.local, incoming); syncMirror(); preloadNext();
-  };
+  const finish = handover(current, incoming, next, id, url, revoke);
   fadeFinish = finish;
   // A timer, not a frame loop: a locked screen stops frames and would leave
   // the old song muted forever.
@@ -949,6 +948,185 @@ async function startCrossfade(seconds) {
   fadeTimer = setInterval(tick, 80);
   setTimeout(() => { if (fading) finish(); }, seconds * 1000 + 600);
 }
+// The incoming deck becomes the live one: returns the function that does it.
+function handover(current, incoming, next, id, url, revoke) {
+  return () => {
+    if (!fading) return;
+    fading = false; fadeFinish = null;
+    if (fadeTimer) { clearInterval(fadeTimer); fadeTimer = null; }
+    // Its song is now the live one; keep playing from the same spot.
+    try { current.pause(); current.currentTime = 0; current.volume = 1; current.muted = false; current.playbackRate = 1; current.removeAttribute('src'); } catch { /* ignore */ }
+    activeDeck = activeDeck === 'a' ? 'b' : 'a';
+    if (localUrl && localUrl !== url) URL.revokeObjectURL(localUrl);
+    localUrl = revoke ? url : null;
+    S.localIndex += 1;
+    S.local = { ...next, videoId: id };
+    incoming.volume = 1;
+    incoming.muted = false;
+    glideRate(incoming);
+    localSkips = 0;
+    if (station) noteStart(station, S.local);
+    renderLocalTransport(); render(); updateMediaSession(S.local, incoming); syncMirror(); preloadNext();
+    radioTopUp();
+  };
+}
+
+// ---- DJ transitions on the phone ---------------------------------------------------
+// Same plan as the desktop (beat grids from the decoded songs). Plain <audio>
+// decks: volume ramps where the phone allows them; iPhones can't set volume
+// from a page, so they get a clean cut on the downbeat instead.
+const DJ_PREROLL = 1.6;      // timeupdate fires ~4x a second, so start early and lock on
+let djPlanFor = '', djPlanCache = null;
+function djPlan() {
+  if (!S.dj || !S.local) return null;
+  const next = S.localQueue[S.localIndex + 1];
+  if (!next) return null;
+  const a = cachedAnalysis(trackIdOf(S.local)), b = cachedAnalysis(next.videoId || next.id);
+  const key = `${trackIdOf(S.local)}>${next.videoId || next.id}`;
+  if (!a || !b) return null;
+  if (djPlanFor !== key) {
+    djPlanFor = key;
+    djPlanCache = planTransition(a, b, { target: crossfadeSeconds() * 2, canFade: !IS_IOS });
+  }
+  return djPlanCache;
+}
+
+async function startDjMix(current, incoming, next, id, url, revoke, plan) {
+  const finish = handover(current, incoming, next, id, url, revoke);
+  fadeFinish = finish;
+  const lead = Math.max(0, plan.outStart - (current.currentTime || 0));
+  fadeDue = Date.now() + (lead + plan.mixLen) * 1000 + 2500;
+  try { incoming.preservesPitch = true; incoming.webkitPreservesPitch = true; } catch { /* older browsers */ }
+  const canFade = plan.kind !== 'cut';
+  incoming.playbackRate = plan.rate || 1;
+  if (canFade) incoming.volume = 0; else incoming.muted = true;
+  let playing = false, started = false;
+  const begin = async () => {
+    const want = expectedIncoming(plan, current.currentTime || 0);
+    if (want < -0.03) return;
+    playing = true;
+    try { incoming.currentTime = Math.max(0, want); } catch { /* not seekable yet */ }
+    try { await incoming.play(); } catch { fading = false; fadeFinish = null; if (fadeTimer) { clearInterval(fadeTimer); fadeTimer = null; } return; }
+  };
+  const tick = () => {
+    if (!fading) return;
+    const outT = current.currentTime || 0;
+    if (!playing) { begin(); return; }
+    const want = expectedIncoming(plan, outT);
+    const progress = (outT - plan.outStart) / plan.mixLen;
+    if (!incoming.paused && !incoming.seeking) {
+      const err = (incoming.currentTime || 0) - want;
+      if (Math.abs(err) > (progress < 0.1 ? 0.07 : 0.35)) { try { incoming.currentTime = want + 0.03; } catch { /* ignore */ } }
+      else if (canFade) incoming.playbackRate = (plan.rate || 1) * phaseCorrection(err);
+    }
+    if (progress < 0) return;
+    if (!started) { started = true; if (!canFade) incoming.muted = false; }
+    if (canFade) {
+      const v = mixVolumes(plan.kind, progress);
+      current.volume = Math.max(0, Math.min(1, v.out));
+      incoming.volume = Math.max(0, Math.min(1, v.in));
+    }
+    if (progress >= 1 || current.ended) finish();
+  };
+  fadeTimer = setInterval(tick, 50);
+  tick();
+}
+
+// Ease a beat-matched song back to its own tempo.
+let glideTimer = null;
+function glideRate(deck) {
+  clearInterval(glideTimer);
+  const from = deck.playbackRate || 1;
+  if (Math.abs(from - 1) < 0.002) { deck.playbackRate = 1; return; }
+  let i = 0;
+  glideTimer = setInterval(() => {
+    i += 1;
+    if (i >= 60 || localAudio() !== deck) { if (localAudio() === deck) deck.playbackRate = 1; clearInterval(glideTimer); return; }
+    deck.playbackRate = from + (1 - from) * (i / 60);
+  }, 120);
+}
+
+// Beat grid of a phone song: from the saved copy, or one download.
+const analysing = new Set();
+async function analyseLocal(track, bytes) {
+  const id = trackIdOf(track);
+  if (!id || cachedAnalysis(id) || analysing.has(id)) return;
+  analysing.add(id);
+  try {
+    if (!bytes) {
+      const stored = await idbGet('tracks', id).catch(() => null);
+      if (stored && stored.blob) bytes = await stored.blob.arrayBuffer();
+      else {
+        const src = await audioSource(id);
+        if (!src) return;
+        const res = await fetch(src, { cache: 'force-cache' });
+        if (!res.ok) return;
+        bytes = await res.arrayBuffer();
+      }
+    }
+    await analyseBytes(id, bytes);
+  } catch { /* no plan: the normal crossfade runs */ }
+  finally { analysing.delete(id); }
+}
+
+export function setDj(on) {
+  S.dj = !!on;
+  setItem('myriddim.dj', S.dj ? '1' : '0');
+  djPlanFor = '';
+  if (S.dj && S.local) { analyseLocal(S.local); const n = S.localQueue[S.localIndex + 1]; if (n) analyseLocal(n); }
+  showToast(S.dj ? 'DJ transitions on' : 'DJ transitions off');
+}
+
+// ---- smart radio on the phone ------------------------------------------------------
+let station = null, radioBusy = false;
+const canRadio = (track) => !!track && !!S.token && !useCloud()
+  && (trackSources.get(String(track.videoId || track.id))?.source || track.source || 'youtube') === 'youtube';
+
+function setRadio(track) {
+  if (!track) { S.radio = null; station = null; return; }
+  const id = track.videoId || track.id;
+  S.radio = { seedId: id, title: track.title || '', artist: track.artist || '' };
+  station = createStation({ ...track, videoId: id });
+}
+
+/** "Start radio" from the song menu. */
+export function startRadio(track) {
+  if (!track) { showToast('Nothing to start a radio from'); return; }
+  if (!canRadio(track)) { showToast('Radio needs the phone paired with Riddim on your computer'); return; }
+  if (S.playTarget !== 'phone') setPlayTarget('phone');
+  playOnPhone(track, [track], 0, { radio: track });
+}
+
+export function stopRadio() {
+  if (!S.radio) return;
+  setRadio(null);
+  showToast('Radio stopped. The queue plays out.');
+}
+
+async function radioTopUp() {
+  if (!station || !S.local || radioBusy) return;
+  const left = S.localQueue.length - 1 - S.localIndex;
+  if (left >= 3) return;
+  radioBusy = true;
+  const mine = station;
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const seed = nextSeed(station, S.local, null);
+      const data = await request(`/api/mix/${encodeURIComponent(seed)}`, { timeout: 30000 });
+      if (mine !== station || !S.local) return;
+      const tracks = (data && data.tracks || []).filter((t) => t && t.videoId);
+      const fresh = pickFresh(station, tracks, S.localQueue.slice(S.localIndex), 10)
+        .map((t) => ({ ...t, radio: true }));
+      if (fresh.length) {
+        S.localQueue = [...S.localQueue, ...fresh];
+        if (left <= 0) preloadNext();
+        break;
+      }
+    }
+  } catch { /* offline: the next song tries again */ }
+  finally { radioBusy = false; }
+}
+
 // The old song reaching its end must hand over, not stop the music.
 function endCrossfadeNow() { if (fading && fadeFinish) fadeFinish(); }
 
@@ -961,9 +1139,25 @@ async function preloadNext() {
   if (!deck || deck.dataset.vid === id) return;
   let url = '';
   const stored = await idbGet('tracks', id).catch(() => null);
-  if (stored && stored.blob) url = URL.createObjectURL(stored.blob);
+  if (stored && stored.blob) { url = URL.createObjectURL(stored.blob); if (S.dj) analyseLocal(next, await stored.blob.arrayBuffer()); }
   else url = await audioSource(id);
   if (!url || !S.local) return;
+  // DJ: download the next song once, read its beat grid, and play that copy.
+  if (S.dj && !url.startsWith('blob:') && !cachedAnalysis(id) && !analysing.has(id)) {
+    analysing.add(id);
+    try {
+      const res = await fetch(url);
+      if (res.ok) {
+        const blob = await res.blob();
+        if (S.localQueue[S.localIndex + 1] !== next && (S.localQueue[S.localIndex + 1] || {}).videoId !== id) return;
+        url = URL.createObjectURL(blob);
+        analysing.delete(id);
+        analyseLocal(next, await blob.arrayBuffer());
+      }
+    } catch { /* stream it instead */ }
+    finally { analysing.delete(id); }
+    if (!S.local || deck.dataset.vid === id) { if (url.startsWith('blob:')) URL.revokeObjectURL(url); return; }
+  }
   if (deck.dataset.blob) { try { URL.revokeObjectURL(deck.dataset.blob); } catch { /* ignore */ } }
   deck.dataset.blob = url.startsWith('blob:') ? url : '';
   deck.dataset.vid = id;
@@ -988,10 +1182,11 @@ export async function playSavedPlaylist(playlistId, index = 0, order = null) {
   if (!saved?.tracks?.length) { showToast('Nothing saved yet'); return; }
   S.playlist = { id: playlistId, title: saved.title, tracks: saved.tracks, offline: true, status: 'done' };
   S.localQueue = order && order.length ? order.slice() : saved.tracks;
+  setRadio(null);
   await playLocalIndex(index);
 }
 
-export async function playOnPhone(item, list, index) {
+export async function playOnPhone(item, list, index, opts = {}) {
   const id = item && (item.videoId || item.id);
   if (!id) { showToast('Nothing to play'); return; }
   if (item.stream === 'none') { showToast('Not available on SoundCloud'); return; }
@@ -1005,6 +1200,12 @@ export async function playOnPhone(item, list, index) {
   S.localQueue = queue;
   S.localIndex = Math.max(0, Math.min(Number(index) || 0, queue.length - 1));
   S.local = { ...queue[S.localIndex] };
+  // A lone song keeps going as a radio station of similar songs.
+  if (!opts.fromQueue) {
+    const lone = queue.length === 1 && canRadio(queue[0]);
+    setRadio(opts.radio ?? (lone ? queue[0] : null));
+  }
+  if (station) noteStart(station, S.local);
   const stored = await idbGet('tracks', id).catch(() => null);
   if (stored && stored.blob) {
     localUrl = URL.createObjectURL(stored.blob);
@@ -1029,19 +1230,23 @@ export async function playOnPhone(item, list, index) {
   try { await audio.play(); pendingLocalPlay = false; preloadNext(); }
   catch { pendingLocalPlay = true; showToast('Tap play to start the sound'); retryLocalPlay(); }
   syncMirror();
+  radioTopUp();
+  if (S.dj) analyseLocal(S.local);
 }
 export async function playLocalIndex(index) {
   const item = S.localQueue[index];
   if (!item) { stopLocalPlayback(); return; }
-  await playOnPhone(item, S.localQueue, index);
+  await playOnPhone(item, S.localQueue, index, { fromQueue: true });
 }
 export async function playSavedTrack(trackId) {
   const stored = await idbGet('tracks', trackId);
   if (!stored) return;
   S.localQueue = [{ videoId: trackId, title: stored.title, artist: stored.artist, thumbnail: stored.thumbnail }];
+  setRadio(null);
   await playLocalIndex(0);
 }
-function playLocalStep(step) {
+function playLocalStep(step, byUser = false) {
+  if (byUser && step > 0 && station && S.local) noteSkip(station, S.local, Number(localAudio()?.currentTime) || 0);
   const nextIndex = S.localIndex + step;
   if (nextIndex >= 0 && nextIndex < S.localQueue.length) playLocalIndex(nextIndex);
   else if (step > 0) stopLocalPlayback();
@@ -1078,7 +1283,7 @@ export function togglePlayback() {
   send('set_playing', S.rs.is_playing);
 }
 export function transportStep(step) {
-  if (S.local) { playLocalStep(step); return; }
+  if (S.local) { playLocalStep(step, true); return; }
   if (S.playTarget === 'phone') { playOnPhone(S.rs.current_track, [S.rs.current_track], 0); return; }
   send(step > 0 ? 'next' : 'previous');
 }
@@ -1092,6 +1297,7 @@ export function stopLocalPlayback() {
   clearMediaSession();
   if (localUrl) { URL.revokeObjectURL(localUrl); localUrl = null; }
   S.local = null; S.localQueue = []; S.localIndex = 0; S.localPaused = true;
+  setRadio(null);
   render();
   // The computer is the player again: follow it at once.
   if (S.token) { sync(); watchState(); }
