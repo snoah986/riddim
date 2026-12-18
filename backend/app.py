@@ -106,7 +106,9 @@ REMOTE_PUBLIC_PREFIXES = (
     '/api/party/',
 )
 REMOTE_TOKEN_PATHS = {'/api/remote/state', '/api/remote/command', '/api/remote/commands/ack',
-                      '/api/remote/wait'}
+                      '/api/remote/wait',
+                      # A paired phone on the tunnel searches and reads lyrics too.
+                      '/api/search', '/api/lyrics', '/api/karaoke-lyrics'}
 # Offline downloads and library health are phone features too, so they join
 # the paired-device surface instead of being locked to the desktop.
 REMOTE_TOKEN_PREFIXES = ('/api/proxy/', '/api/stream-cache/', '/api/tracks/',
@@ -220,6 +222,8 @@ def guard_api_surface():
                         and (path == '/api/playlists' or path.startswith('/api/playlist/'))))
     if token_scoped:
         token = request.headers.get('X-Remote-Token') or request.args.get('token') or ''
+        if path == '/api/search' and _party_guest_ok():
+            return None
         if not REMOTE_ACCESS.authorized(token):
             return jsonify({'error': 'Pair this phone with the code shown in the player', 'pair': True}), 401
         return None
@@ -228,6 +232,14 @@ def guard_api_surface():
     if path.startswith('/api/'):
         return jsonify({'error': 'Locked: only the paired phone remote is available here'}), 403
     return jsonify({'error': 'Not available'}), 404
+
+def _party_guest_ok():
+    """A Party guest searches to request songs: room code, guest id and token."""
+    code = clean(request.args.get('code'))
+    room = PARTY_STORE.get_room(code) if code else None
+    return bool(room and PartyStore.guest_token_ok(room, clean(request.args.get('guest_id')),
+                                                   clean(request.args.get('guest_token'))))
+
 
 ROOT = Path(__file__).resolve().parent.parent
 UPDATE_LOCK = threading.Lock()
@@ -1933,19 +1945,34 @@ def mobile_remote():
     return send_from_directory(str(Path(__file__).parent / "static"), "mobile.html")
 
 
+PHONE_APP_PATHS = ('/mobile', '/remote', '/party')
+
+
 @app.get("/mobile-manifest.webmanifest")
 def mobile_manifest():
-    return send_from_directory(str(Path(__file__).parent / "static"), "mobile-manifest.webmanifest",
-                               mimetype="application/manifest+json")
+    """The phone app's manifest, scoped to the page that asked for it.
+
+    The same app is served at /mobile, /remote and /party. A browser only
+    offers to install a page that sits inside the manifest's scope, so the
+    page passes its own path (?app=/remote) and gets a manifest for it."""
+    path = Path(__file__).parent / "static" / "mobile-manifest.webmanifest"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    app_path = request.args.get("app") or "/mobile"
+    if app_path in PHONE_APP_PATHS and app_path != "/mobile":
+        manifest.update({"id": app_path, "start_url": app_path, "scope": app_path})
+    response = app.response_class(json.dumps(manifest, ensure_ascii=False, indent=2),
+                                  mimetype="application/manifest+json")
+    response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 @app.get("/mobile-sw.js")
 def mobile_service_worker():
     response = send_from_directory(str(Path(__file__).parent / "static"), "mobile-sw.js",
                                    mimetype="application/javascript")
-    # Keep the remote's service worker from claiming the desktop frontend at /
-    # on the same backend origin.
-    response.headers["Service-Worker-Allowed"] = "/mobile"
+    # The page registers the worker with its own path as the scope (/mobile,
+    # /remote or /party), so it never claims anything else on this origin.
+    response.headers["Service-Worker-Allowed"] = "/"
     return response
 
 
