@@ -62,6 +62,7 @@ async function topUp() {
   if (player.radio) return;   // a radio station keeps itself going
   const cur = current();
   if (!cur || (cur.source && cur.source !== 'youtube')) return;
+  if (player.holdAutoplayFor === cur.videoId) return;
   const left = player.queue.length - 1 - player.index;
   if (left > 1 || autoplayFor === cur.videoId) return;
   autoplayFor = cur.videoId;

@@ -32,6 +32,7 @@ export const player = $state({
   radio: null,               // { seedId, title, artist, auto } while a station plays
   skip: null,                // last skip by the listener (radio learns from it)
   nextMix: null,             // { kind, fromBpm, toBpm } for the coming DJ transition
+  holdAutoplayFor: null,     // song id: the listener cleared up next during it
   liked: new Set(),
 });
 
@@ -311,10 +312,41 @@ export function moveItem(from, to) {
 }
 
 export function clearUpNext() {
+  const removed = player.queue.slice(player.index + 1);
+  const radio = player.radio;
+  if (!removed.length && !radio) return;
   setRadio(null);
+  // Clearing means "stop after this one": autoplay waits for the next song.
+  player.holdAutoplayFor = current()?.videoId || null;
   player.queue = player.queue.slice(0, player.index + 1);
   player.original = null;
-  engine.clearPreload();
+  refreshPreload();
+  if (removed.length) toast(`Cleared ${removed.length} song${removed.length === 1 ? '' : 's'}`, { action: 'Undo', onAction: () => {
+    player.queue = [...player.queue.slice(0, player.index + 1), ...removed];
+    player.holdAutoplayFor = null;
+    if (radio) setRadio(radio);
+    refreshPreload();
+  } });
+}
+
+/** Move a queued song to play right after the current one. */
+export function moveToNext(i) {
+  if (i <= player.index + 1 || i >= player.queue.length) return;
+  moveItem(i, player.index + 1);
+}
+
+/** Shuffle what's left in up next (the current song stays put). */
+export function shuffleUpNext() {
+  const head = player.queue.slice(0, player.index + 1);
+  const rest = player.queue.slice(player.index + 1);
+  if (rest.length < 2) return;
+  for (let i = rest.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [rest[i], rest[j]] = [rest[j], rest[i]];
+  }
+  player.queue = [...head, ...rest];
+  refreshPreload();
+  toast('Up next shuffled');
 }
 
 export function jumpTo(i) { player.index = i; loadCurrent(); }

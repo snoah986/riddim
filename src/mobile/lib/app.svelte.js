@@ -1379,8 +1379,15 @@ export function editQueue(action, payload) {
     let changed = false;
     if (action === 'remove') changed = localQueueRemove(payload);
     else if (action === 'move') changed = localQueueMove(payload.from, payload.to);
-    else if (action === 'clear') { changed = S.localQueue.length > S.localIndex + 1; S.localQueue = S.localQueue.slice(0, S.localIndex + 1); }
-    if (changed) showToast(action === 'clear' ? 'Queue cleared' : 'Queue updated');
+    else if (action === 'clear') { changed = S.localQueue.length > S.localIndex + 1; S.localQueue = S.localQueue.slice(0, S.localIndex + 1); setRadio(null); }
+    else if (action === 'shuffle') {
+      const rest = S.localQueue.slice(S.localIndex + 1);
+      for (let i = rest.length - 1; i > 0; i -= 1) { const j = Math.floor(Math.random() * (i + 1)); [rest[i], rest[j]] = [rest[j], rest[i]]; }
+      changed = rest.length > 1;
+      S.localQueue = [...S.localQueue.slice(0, S.localIndex + 1), ...rest];
+    }
+    if (changed) showToast(action === 'clear' ? 'Queue cleared' : action === 'shuffle' ? 'Up next shuffled' : 'Queue updated');
+    if (changed) preloadNext();
     return;
   }
   if (action === 'remove') send('queue_remove', payload);
@@ -1390,7 +1397,7 @@ export function editQueue(action, payload) {
 export function playQueueItem(items, index) {
   const item = items[index];
   if (!item) return;
-  if (S.local) { S.drawer = null; S.localIndex = index; playOnPhone(item, items, index); }
+  if (S.local) { S.drawer = null; S.localIndex = index; playOnPhone(item, items, index, { fromQueue: true }); }
   else if (S.playTarget === 'phone') { S.drawer = null; playOnPhone(item, items, index); }
   else send('play_track', item);
 }
