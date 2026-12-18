@@ -325,22 +325,35 @@ engine.addEventListener('deckerror', (e) => {
 
 // ---- listen history (feeds Home shelves and stats) ---------------------------
 function scheduleListen(track) {
+  flushListen();
   clearInterval(listenTimer);
-  listenedFor = { key: keyOf(track), seconds: 0, sent: false };
+  listenedFor = { key: keyOf(track), videoId: track.videoId, seconds: 0, sent: false, reported: 0 };
   if (track.source === 'soundcloud') return;
   listenTimer = setInterval(() => {
-    if (!player.playing || !listenedFor || listenedFor.sent) return;
+    if (!player.playing || !listenedFor) return;
     listenedFor.seconds += 1;
-    if (listenedFor.seconds >= 30) {
+    if (!listenedFor.sent && listenedFor.seconds >= 30) {
       listenedFor.sent = true;
+      listenedFor.reported = 30;
       api.listen({
         video_id: track.videoId, title: track.title, artist: track.artist, album: track.album,
         thumbnail_url: track.thumbnail, listen_duration_seconds: 30,
         track_duration_seconds: Math.round(player.duration || track.duration || 0),
       }).catch(() => {});
+    } else if (listenedFor.sent && listenedFor.seconds - listenedFor.reported >= 60) {
+      flushListen();
     }
   }, 1000);
 }
+
+// Real time heard (for Wrapped): the listen row starts at 30s and grows.
+function flushListen() {
+  const heard = listenedFor;
+  if (!heard?.sent || heard.seconds <= heard.reported) return;
+  heard.reported = heard.seconds;
+  api.listenProgress({ video_id: heard.videoId, listen_duration_seconds: heard.seconds }).catch(() => {});
+}
+if (typeof window !== 'undefined') window.addEventListener('pagehide', flushListen);
 
 // ---- likes -----------------------------------------------------------------
 export async function loadLikes() {

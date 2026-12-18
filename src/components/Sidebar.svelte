@@ -12,6 +12,7 @@
     { name: 'search', label: 'Search', icon: 'search' },
     { name: 'library', label: 'Library', icon: 'library' },
     { name: 'downloads', label: 'Downloads', icon: 'download' },
+    { name: 'wrapped', label: 'Wrapped', icon: 'wrapped' },
   ];
   // Party appears only in Party mode.
   const items = $derived(party.enabled ? [...base, { name: 'party', label: 'Party', icon: 'party' }] : base);

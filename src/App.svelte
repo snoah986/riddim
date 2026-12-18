@@ -19,6 +19,7 @@
   import SettingsSheet from './components/SettingsSheet.svelte';
   import Downloads from './pages/Downloads.svelte';
   import Profile from './pages/Profile.svelte';
+  import Wrapped from './pages/Wrapped.svelte';
   import Party from './pages/Party.svelte';
   import PartyConfirm from './components/PartyConfirm.svelte';
   import ShortcutSheet from './components/ShortcutSheet.svelte';
@@ -190,6 +191,7 @@
           {:else if ui.route.name === 'artist'}<Artist params={ui.route.params} />
           {:else if ui.route.name === 'downloads'}<Downloads />
           {:else if ui.route.name === 'profile'}<Profile />
+          {:else if ui.route.name === 'wrapped'}<Wrapped />
           {:else if ui.route.name === 'party' && party.enabled}<Party />
           {/if}
         </div>

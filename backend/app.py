@@ -64,6 +64,10 @@ try:
 except ImportError:
     import chrome_login
 try:
+    from . import wrapped as wrapped_stats
+except ImportError:
+    import wrapped as wrapped_stats
+try:
     from .matcher import backfill_listens, ingest_track
     from .providers.soundcloud import SoundCloudProvider, SoundCloudNotPlayable
     from .radio import normalize_radio_tracks
@@ -114,7 +118,10 @@ REMOTE_TOKEN_PATHS = {'/api/remote/state', '/api/remote/command', '/api/remote/c
                       # The phone's endless Home feed and its mixes.
                       '/api/home/feed', '/api/home/recommendations', '/api/discover/artists',
                       # ...and its "Jump back in" row.
-                      '/api/stats/recent-history', '/api/playlists/recent'}
+                      '/api/stats/recent-history', '/api/playlists/recent',
+                      # Wrapped on the phone, and songs played on the phone count.
+                      '/api/stats/wrapped', '/api/stats/wrapped/art',
+                      '/api/track/listen', '/api/track/listen/progress'}
 # Offline downloads and library health are phone features too, so they join
 # the paired-device surface instead of being locked to the desktop.
 REMOTE_TOKEN_PREFIXES = ('/api/proxy/', '/api/stream-cache/', '/api/tracks/',
@@ -3727,6 +3734,12 @@ def stats_recap():
     except Exception as exc:
         traceback.print_exc()
         return jsonify({"error": str(exc)}), 500
+
+
+# Riddim Wrapped: weekly and yearly recaps, share-card covers, real listen time.
+wrapped_stats.register(app, db_connection=db_connection, stat_track=stat_track, rate_limit=rate_limit,
+                       clean=clean, valid_video_id=valid_video_id, jsonify=jsonify, request=request,
+                       Response=Response)
 
 
 @app.get("/api/stats/forgotten-gems")
