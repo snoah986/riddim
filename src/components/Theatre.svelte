@@ -5,6 +5,7 @@
   import TheatreBackdrop from './TheatreBackdrop.svelte';
   import { engine, player } from '../lib/stores/player.svelte.js';
   import { findVideo, syncVideo } from '../lib/theatre.js';
+  import { videoPick } from '../lib/stores/videopick.svelte.js';
 
   /** @type {{ track: any }} */
   let { track } = $props();
@@ -19,6 +20,7 @@
 
   $effect(() => {
     const t = track;
+    videoPick.version; // look again after "Choose video…"
     const mine = ++token;
     stop?.(); stop = null;
     status = 'looking'; src = ''; reason = '';

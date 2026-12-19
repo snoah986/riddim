@@ -7,6 +7,7 @@
   import { onDestroy } from 'svelte';
   import { engine, player } from '../lib/stores/player.svelte.js';
   import { findVideo, syncVideo } from '../lib/theatre.js';
+  import { videoPick } from '../lib/stores/videopick.svelte.js';
   import { art } from '../lib/format.js';
 
   /** @type {{ track: any, size?: number }} */
@@ -21,6 +22,7 @@
 
   $effect(() => {
     const t = track;
+    videoPick.version; // look again after "Choose video…"
     found = null; ready = false;
     if (!t) return;
     let alive = true;

@@ -14,6 +14,7 @@
   } from '../lib/stores/player.svelte.js';
   import { menu, openMenu } from '../lib/stores/ui.svelte.js';
   import { trackMenu } from '../lib/menus.js';
+  import { videoPick, openVideoPick } from '../lib/stores/videopick.svelte.js';
   import { art } from '../lib/format.js';
   import {
     np, closeNowPlaying, toggleTheatre, cycleLayout, toggleFullscreen, fullscreen, exitFullscreen, toggleTheatreQueue,
@@ -35,7 +36,7 @@
   onMount(() => { wake(); return () => clearTimeout(timer); });
 
   function onKey(e) {
-    if (menu.open) return;
+    if (menu.open || videoPick.open) return;
     const t = e.target;
     if (t instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
     if (e.key === 'Escape') {
@@ -93,6 +94,12 @@
     <div class="spacer" data-tauri-drag-region={isTauri ? '' : undefined}></div>
     {#if !np.theatre}
       <button class="chip" onclick={cycleLayout} title="Change layout (V)">{layoutName[np.layout]}</button>
+    {/if}
+    {#if np.theatre && track && (!track.source || track.source === 'youtube')}
+      <button class="chip" onclick={() => openVideoPick(track)} title="Wrong video? Choose another">
+        <Icon name="video" size={15} />
+        Choose video
+      </button>
     {/if}
     {#if np.theatre}
       <button class="chip" class:on={np.theatreQueue} onclick={toggleTheatreQueue} aria-pressed={np.theatreQueue} title="Queue (Q)">

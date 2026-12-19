@@ -5658,8 +5658,14 @@ def _companion_candidate_score(item, title, artist, audio_duration=None):
     }:
         return None
     candidate_duration = _video_duration_seconds(item)
-    if audio_duration is not None and candidate_duration is not None and abs(candidate_duration - audio_duration) > 15:
-        return None
+    # Videos often open with a skit or intro; the intro offset lines those up,
+    # so a video may run up to VIDEO_EXTRA_SECONDS longer than the song. A video
+    # much shorter than the song is an edit or a snippet and is still refused.
+    length_delta = None
+    if audio_duration is not None and candidate_duration is not None:
+        length_delta = candidate_duration - audio_duration
+        if length_delta < -15 or length_delta > VIDEO_EXTRA_SECONDS:
+            return None
     candidate_title = clean(item.get("title"))
     raw_artists = item.get("artists") or item.get("artist") or []
     if isinstance(raw_artists, list):
@@ -5672,7 +5678,7 @@ def _companion_candidate_score(item, title, artist, audio_duration=None):
                "karaoke", "instrumental", "cover", "live version", "live at", "type beat")
     if any(marker in haystack for marker in blocked):
         return None
-    wanted_title = _normalized_search_tokens(title)
+    wanted_title = _normalized_search_tokens(_core_title(title)) or _normalized_search_tokens(title)
     wanted_artist = _normalized_search_tokens(artist)
     candidate_tokens = set(_normalized_search_tokens(candidate_title) + _normalized_search_tokens(candidate_artist))
     if not wanted_title or not set(wanted_title).issubset(candidate_tokens):
@@ -5686,7 +5692,82 @@ def _companion_candidate_score(item, title, artist, audio_duration=None):
         score += 3
     if item.get("videoId") and valid_video_id(item.get("videoId")):
         score += 1
+    if length_delta is not None:
+        # Prefer the closest cut: lose a point per 15 s of extra intro.
+        score -= max(0, length_delta) / 15
     return score
+
+
+VIDEO_EXTRA_SECONDS = 150
+VIDEO_MISS_DAYS = 7
+
+
+def _core_title(title):
+    """'Song (feat. X) [Remix]' -> 'Song': the part every upload of it shares."""
+    text = re.sub(r"[\(\[].*?[\)\]]", " ", clean(title))
+    text = re.split(r"\s+(?:feat\.?|ft\.?|featuring|with)\s+", text, maxsplit=1, flags=re.I)[0]
+    return text.strip() or clean(title)
+
+
+def _video_search_results(client, queries, limit=10):
+    """Run several searches and merge their results, best-ranked first."""
+    seen, merged = set(), []
+    for query in queries:
+        try:
+            try:
+                results = client.search(query, filter="videos", limit=limit) or []
+            except TypeError:
+                results = (client.search(query, filter="videos") or [])[:limit]
+        except Exception:
+            from ytmusicapi import YTMusic
+            try:
+                results = YTMusic().search(query, filter="videos", limit=limit) or []
+            except Exception:
+                results = []
+        for item in results:
+            vid = clean(item.get("videoId")) if isinstance(item, dict) else ""
+            if vid and vid not in seen:
+                seen.add(vid)
+                merged.append(item)
+    return merged
+
+
+def _linked_music_video(client, video_id):
+    """YouTube Music links many songs to their official video ('counterpart')."""
+    try:
+        watch = client.get_watch_playlist(videoId=video_id, limit=1) or {}
+    except Exception:
+        return None
+    for track in (watch.get("tracks") or [])[:1]:
+        counterpart = track.get("counterpart") if isinstance(track, dict) else None
+        candidate = clean((counterpart or {}).get("videoId"))
+        if valid_video_id(candidate) and candidate != video_id:
+            return candidate
+    return None
+
+
+def _video_candidates(client, video_id, title, artist, audio_duration):
+    queries = [f"{artist} {title} official video", f"{artist} {_core_title(title)}",
+               f"{_core_title(title)} {artist} music video"]
+    ranked = []
+    for item in _video_search_results(client, queries):
+        candidate_id = clean(item.get("videoId"))
+        if not valid_video_id(candidate_id) or candidate_id == video_id:
+            continue
+        score = _companion_candidate_score(item, title, artist, audio_duration)
+        if score is not None:
+            ranked.append((score, item))
+    ranked.sort(key=lambda entry: entry[0], reverse=True)
+    return ranked
+
+
+def _miss_expired(row):
+    """A remembered 'no video' answer is retried after VIDEO_MISS_DAYS."""
+    try:
+        when = datetime.strptime(str(row.get("resolved_at"))[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return True
+    return datetime.now(timezone.utc) - when > timedelta(days=VIDEO_MISS_DAYS)
 
 
 @app.get("/api/track-video/<video_id>")
@@ -5709,6 +5790,11 @@ def companion_video(video_id):
         _video_cache_save(video_id, explicit_id, title, artist, "explicit")
         return jsonify(payload)
     cached_db = _video_cache_get(video_id)
+    if cached_db is not None and (
+        cached_db.get("source") == "negative"
+        or (cached_db.get("source") == "miss" and _miss_expired(cached_db))
+    ):
+        cached_db = None  # search again
     if cached_db is not None:
         payload = {"has_video": bool(valid_video_id(cached_db.get("music_video_id"))),
                    "video_id": cached_db.get("music_video_id") if valid_video_id(cached_db.get("music_video_id")) else None,
@@ -5732,45 +5818,100 @@ def companion_video(video_id):
         if client is None:
             from ytmusicapi import YTMusic
             client = YTMusic()
-        query = f"{artist} {title} official music video"
-        try:
-            results = client.search(query, filter="videos", limit=3)
-        except TypeError:
-            results = client.search(query, filter="videos")[:3]
-        except Exception:
-            # A stale authenticated session should not hide public video
-            # availability; retry the same narrow search anonymously.
-            from ytmusicapi import YTMusic
-            public_client = YTMusic()
-            try:
-                results = public_client.search(query, filter="videos", limit=3)
-            except TypeError:
-                results = public_client.search(query, filter="videos")[:3]
-        audio_duration = parse_duration(request.args.get("audio_duration"))
-        ranked = []
-        for item in results or []:
-            if not isinstance(item, dict):
-                continue
-            candidate_id = clean(item.get("videoId"))
-            if not valid_video_id(candidate_id) or candidate_id == video_id:
-                continue
-            score = _companion_candidate_score(item, title, artist, audio_duration)
-            if score is not None:
-                ranked.append((score, item))
-        ranked.sort(key=lambda entry: entry[0], reverse=True)
-        if ranked:
-            best = ranked[0][1]
-            payload = {"has_video": True, "video_id": clean(best.get("videoId")),
-                       "title": clean(best.get("title"))}
+        linked = _linked_music_video(client, video_id)
+        if linked:
+            payload = {"has_video": True, "video_id": linked, "source": "linked"}
         else:
-            payload = {"has_video": False, "video_id": None}
+            ranked = _video_candidates(client, video_id, title, artist, parse_duration(request.args.get("audio_duration")))
+            if ranked:
+                best = ranked[0][1]
+                payload = {"has_video": True, "video_id": clean(best.get("videoId")),
+                           "title": clean(best.get("title")), "source": "search"}
+            else:
+                payload = {"has_video": False, "video_id": None}
     except Exception as exc:
         print(f"Companion video lookup failed for {video_id}: {exc}", flush=True)
         payload = {"has_video": False, "video_id": None}
     with companion_video_cache_lock:
         companion_video_cache[cache_key] = {"payload": payload, "timestamp": time.time()}
-    _video_cache_save(video_id, payload.get("video_id"), title, artist, "search" if payload["has_video"] else "negative")
+    _video_cache_save(video_id, payload.get("video_id"), title, artist, payload.get("source", "search") if payload["has_video"] else "miss")
     return jsonify(payload)
+
+
+_YT_LINK_RE = re.compile(r"(?:[?&]v=|youtu\.be/|/shorts/|/embed/|/live/)([A-Za-z0-9_-]{11})")
+
+
+@app.get("/api/track-video/<video_id>/candidates")
+@local_only
+@rate_limit("track-video-candidates", 6, 30)
+def companion_video_candidates(video_id):
+    """Videos the listener can pick from for one song ("Choose video…").
+
+    Unlike the automatic lookup, results the scorer would refuse are listed too
+    (after the ones it likes): the listener is the judge here.
+    """
+    video_id = clean(video_id)
+    if not valid_video_id(video_id):
+        return jsonify({"error": "Invalid video id", "candidates": []}), 400
+    title = clean(request.args.get("title"))[:200]
+    artist = clean(request.args.get("artist"))[:200]
+    audio_duration = parse_duration(request.args.get("audio_duration"))
+    client = get_yt()
+    if client is None:
+        from ytmusicapi import YTMusic
+        client = YTMusic()
+    linked = _linked_music_video(client, video_id)
+    queries = [f"{artist} {title} official video", f"{artist} {_core_title(title)}",
+               f"{_core_title(title)} {artist}"]
+    out = []
+    for item in _video_search_results(client, queries, limit=10):
+        candidate_id = clean(item.get("videoId"))
+        if not valid_video_id(candidate_id) or candidate_id == video_id:
+            continue
+        raw_artists = item.get("artists") or []
+        channel = ", ".join(clean(a.get("name")) for a in raw_artists if isinstance(a, dict)) if isinstance(raw_artists, list) else clean(raw_artists)
+        score = _companion_candidate_score(item, title, artist, audio_duration)
+        out.append({"videoId": candidate_id, "title": clean(item.get("title")), "channel": channel,
+                    "duration": _video_duration_seconds(item), "thumbnail": thumbnail(item.get("thumbnails")),
+                    "score": score, "linked": candidate_id == linked})
+    if linked and all(c["videoId"] != linked for c in out):
+        out.append({"videoId": linked, "title": "YouTube Music’s linked video", "channel": "", "duration": None,
+                    "thumbnail": f"https://i.ytimg.com/vi/{linked}/mqdefault.jpg", "score": None, "linked": True})
+    out.sort(key=lambda c: (not c["linked"], c["score"] is None, -(c["score"] or 0)))
+    current = _video_cache_get(video_id) or {}
+    return jsonify({"candidates": out[:12], "linked": linked,
+                    "current": current.get("music_video_id") if valid_video_id(current.get("music_video_id")) else None,
+                    "source": current.get("source")})
+
+
+@app.post("/api/track-video/<video_id>/choose")
+@local_only
+def companion_video_choose(video_id):
+    """Remember the listener's choice of video for a song, for good.
+
+    Body: {"video_id": "..."} or {"url": "https://youtu.be/..."} or {"none": true}.
+    """
+    video_id = clean(video_id)
+    if not valid_video_id(video_id):
+        return jsonify({"error": "Invalid video id"}), 400
+    body = request.get_json(silent=True) or {}
+    title, artist = clean(body.get("title"))[:200], clean(body.get("artist"))[:200]
+    chosen = None
+    if not body.get("none"):
+        chosen = clean(body.get("video_id"))
+        if not valid_video_id(chosen):
+            match = _YT_LINK_RE.search(clean(body.get("url")))
+            chosen = match.group(1) if match else None
+        if not valid_video_id(chosen):
+            return jsonify({"error": "That doesn’t look like a YouTube video link."}), 400
+        if chosen == video_id:
+            return jsonify({"error": "That’s the song itself, not its video."}), 400
+    _video_cache_save(video_id, chosen, title, artist, "manual" if chosen else "manual-none")
+    with companion_video_cache_lock:
+        for key in [k for k in companion_video_cache if k and k[0] == video_id]:
+            companion_video_cache.pop(key, None)
+    return jsonify({"ok": True, "has_video": bool(chosen), "video_id": chosen,
+                    "source": "manual" if chosen else "manual-none"})
 
 
 # Progressive video URLs are short-lived, so cache the resolver result rather
