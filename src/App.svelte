@@ -8,6 +8,8 @@
   import ContextMenu from './components/ContextMenu.svelte';
   import Toasts from './components/Toasts.svelte';
   import PlaylistDialog from './components/PlaylistDialog.svelte';
+  import VideoPicker from './components/VideoPicker.svelte';
+  import { videoPick } from './lib/stores/videopick.svelte.js';
   import PlaylistPicker from './components/PlaylistPicker.svelte';
   import Welcome from './pages/Welcome.svelte';
   import Home from './pages/Home.svelte';
@@ -121,6 +123,7 @@
   function onKey(e) {
     if (session.phase !== 'app') return;
     if (e.defaultPrevented) return;
+    if (videoPick.open) return; // the video picker is modal
     const k = e.key;
     const ctrl = e.ctrlKey || e.metaKey;
     if (ctrl && e.shiftKey && k.toLowerCase() === 'p') { e.preventDefault(); togglePartyMode(); return; }
@@ -213,6 +216,7 @@
 
 <ContextMenu />
 <PlaylistDialog />
+<VideoPicker />
 <PlaylistPicker />
 <Toasts />
 

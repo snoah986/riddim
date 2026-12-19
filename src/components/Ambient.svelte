@@ -14,6 +14,7 @@
   import { player, engine, current } from '../lib/stores/player.svelte.js';
   import { np } from '../lib/stores/nowplaying.svelte.js';
   import { backdrop, findLoop, loopAt } from '../lib/stores/backdrop.svelte.js';
+  import { videoPick } from '../lib/stores/videopick.svelte.js';
   import { diag } from '../lib/diag.js';
   import { onMount, untrack } from 'svelte';
 
@@ -31,6 +32,7 @@
   // queue doesn't fire a lookup per song.
   $effect(() => {
     const id = wantId;
+    videoPick.version; // cut a new loop after "Choose video…"
     untrack(() => { backdrop.src = ''; backdrop.for = id; backdrop.status = ''; backdrop.step = ''; backdrop.error = ''; ready = false; });
     if (!id) return;
     const t = untrack(() => track);

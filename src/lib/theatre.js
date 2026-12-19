@@ -22,6 +22,9 @@ export function findVideo(track) {
   return job;
 }
 
+/** Drop a track's looked-up video, e.g. after the user chose a different one. */
+export function forgetVideo(id) { cache.delete(id); }
+
 async function resolve(track) {
   const meta = { title: track.title, artist: track.artist, audio_duration: track.duration ? Math.round(track.duration) : undefined };
   const found = await get(`/api/track-video/${encodeURIComponent(track.videoId)}`, meta, { timeout: 20000 });

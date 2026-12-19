@@ -3,6 +3,7 @@ import { playNext, addToQueue, playTrack, toggleLike, startRadio, player } from 
 import { toast } from './stores/ui.svelte.js';
 import { playlistSubmenuItems } from './stores/library.svelte.js';
 import { openArtist, openAlbum } from './nav.js';
+import { openVideoPick } from './stores/videopick.svelte.js';
 
 export function trackMenu(track, { inPlayer = false } = {}) {
   const liked = player.liked.has(track.videoId);
@@ -19,6 +20,7 @@ export function trackMenu(track, { inPlayer = false } = {}) {
     { divider: true },
     track.artist && { label: 'Go to artist', icon: 'user', run: () => openArtist({ id: track.artistId, name: track.artist }) },
     track.album && { label: 'Go to album', icon: 'album', run: () => openAlbum({ id: track.albumId, title: track.album, artist: track.artist }) },
+    isYouTube && { label: 'Choose video…', icon: 'video', run: () => openVideoPick(track) },
     { label: 'Copy link', icon: 'link', run: () => copyLink(track) },
   ].filter(Boolean);
 }
