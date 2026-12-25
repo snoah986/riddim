@@ -8,7 +8,12 @@
   let text = $state(Q.query);
   const sc = $derived(S.searchSource === 'soundcloud');
   function submit(event) { event.preventDefault(); runSearch(text); document.activeElement?.blur?.(); }
-  $effect(() => { if (Q.query && Q.query !== text) text = Q.query; });
+  // Copy a new query into the box, but never overwrite what the user types.
+  let synced = Q.query;
+  $effect(() => {
+    const query = Q.query;
+    if (query !== synced) { synced = query; text = query; }
+  });
 </script>
 
 <header class="m-head"><h1>Search</h1></header>
