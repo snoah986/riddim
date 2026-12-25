@@ -5,7 +5,7 @@
   import Cover from '../components/Cover.svelte';
   import TrackRow from '../components/TrackRow.svelte';
   import Skeleton from '../components/Skeleton.svelte';
-  import { S, playList, playSavedPlaylist, shuffledCopy } from '../lib/app.svelte.js';
+  import { S, playList, playSavedPlaylist, shuffledCopy, accountActive } from '../lib/app.svelte.js';
   import { openPlaylist } from '../lib/library.svelte.js';
   import { D, savePlaylistOffline } from '../lib/downloads.svelte.js';
   import { moveInOpen, removeFromOpen } from '../lib/playlists.svelte.js';
@@ -17,7 +17,7 @@
   let adding = $state(false);
   // Edit mode (your own playlists, while paired): drag the handle to reorder,
   // tap minus to remove.
-  const editable = $derived(!!pl?.owned && !offline && (!!S.token || !!pl?.local || String(pl?.id || '').startsWith('local-')));
+  const editable = $derived(!!pl?.owned && !offline && (!!S.token || accountActive() || !!pl?.local || String(pl?.id || '').startsWith('local-')));
   let editing = $state(false);
   $effect(() => { if (!editable) editing = false; });
   const keyOf = (t) => String(t.setVideoId || t.videoId || t.id);

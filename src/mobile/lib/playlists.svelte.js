@@ -3,7 +3,7 @@
 // itself playlists are kept on this device, so the app works with no computer.
 // When paired to the computer, YouTube Music playlists are saved there too.
 
-import { S, request, send, showToast, cachePut, useCloud, queueLocal } from './app.svelte.js';
+import { S, request, send, showToast, cachePut, useCloud, queueLocal, accountActive } from './app.svelte.js';
 import { L, localPlaylists, localSummaries, createLocalPlaylist, addToLocalPlaylist, removeFromLocalPlaylist, moveInLocalPlaylist, isLocalPlaylist } from './library.svelte.js';
 import { getItem, setItem } from './storage.js';
 
@@ -38,7 +38,7 @@ export function ownedPlaylists() {
 }
 
 export function canEditPlaylists() { return true; }
-const localOnly = () => useCloud() || !S.token;
+const localOnly = () => (useCloud() || !S.token) && !accountActive();
 
 function localMembership(trackId) {
   const map = {};

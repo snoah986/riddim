@@ -28,6 +28,7 @@ export const IS_ANDROID = typeof navigator !== 'undefined' && /android/i.test(na
 export const S = $state({
   registry: false,          // served by the published phone app at /
   token: getItem('myriddim.remoteToken') || '',
+  account: readStore('myriddim.account') || null,   // direct YouTube account sign-in
   device: readStore('myriddim.device'),
   rs: EMPTY_STATE(),        // the desktop's last report
   offlineTicks: 0,
@@ -116,6 +117,13 @@ export const openPairing = () => showPairOverlay(true, '', '');
 
 export const standalone = () => S.registry && !S.token;
 export const useCloud = () => S.registry && (!S.token || S.offlineTicks > 2);
+// A YouTube account connected on this phone itself (no computer needed).
+export const accountActive = () => useCloud() && !!(S.account && S.account.token);
+export function clearAccount(message) {
+  S.account = null;
+  removeItem('myriddim.account');
+  if (message) showToast(message);
+}
 const cloudAudio = (id) => `/api/yt/audio/${encodeURIComponent(id)}`;
 
 export function withToken(options) {
@@ -188,7 +196,9 @@ export function syncLog(line) {
 // computer, or the computer is asleep) these go to the phone's own origin so
 // the app works on its own. The computer is only needed for the YouTube account
 // and the remote-control link.
-const CLOUD_PATHS = ['/api/home/', '/api/mix/', '/api/lyrics', '/api/karaoke-lyrics', '/api/discover/', '/api/search'];
+const CLOUD_PATHS = ['/api/home/', '/api/mix/', '/api/lyrics', '/api/karaoke-lyrics', '/api/discover/', '/api/search',
+  '/api/playlists', '/api/playlist/', '/api/stats/'];
+const ACCOUNT_PATHS = ['/api/home/', '/api/playlists', '/api/playlist/', '/api/stats/'];
 
 async function cloudRequest(path, options, attempt = 0) {
   const settings = Object.assign({}, options || {});
@@ -197,6 +207,10 @@ async function cloudRequest(path, options, attempt = 0) {
   delete settings.timeout; delete settings.retry;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
+  const accountPath = accountActive() && ACCOUNT_PATHS.some((prefix) => path.startsWith(prefix));
+  if (accountPath) {
+    settings.headers = Object.assign({}, settings.headers || {}, { 'X-Riddim-Account': S.account.token });
+  }
   try {
     const next = Object.assign({ cache: 'no-store' }, settings, { signal: controller.signal });
     const response = await fetch(path, next);
@@ -210,6 +224,9 @@ async function cloudRequest(path, options, attempt = 0) {
         return await cloudRequest(path, options, attempt + 1);
       }
       const data = await response.json().catch(() => ({}));
+      if (response.status === 401 && accountPath) {
+        clearAccount('YouTube account sign-in expired. Connect again.');
+      }
       const said = typeof data.error === 'string' && data.error.length < 140 ? data.error : '';
       const error = Error(said || `Request failed (${response.status})`);
       error.status = response.status;

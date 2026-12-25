@@ -11,7 +11,7 @@
   import ArtistMixer from '../components/ArtistMixer.svelte';
   import { F, resetFeed, loadMoreFeed, retryFeed, playMix, playTracks, forgetBlend, jumpBackIn } from '../lib/feed.svelte.js';
   import { greeting } from '../../lib/format.js';
-  import { S, request, showScreen, openPairing, playList, playSavedTrack, cacheGet, cachePut, idbAll, useCloud } from '../lib/app.svelte.js';
+  import { S, request, showScreen, openPairing, playList, playSavedTrack, cacheGet, cachePut, idbAll, useCloud, standalone, accountActive } from '../lib/app.svelte.js';
   import { openPlaylist, localSummaries, localPlaylists } from '../lib/library.svelte.js';
   import { runSearch } from '../lib/search.svelte.js';
 
@@ -28,10 +28,11 @@
   let feedFor;
   $effect(() => {
     const token = S.token;
+    const account = S.account?.token || '';
     const registry = S.registry;
     untrack(() => {
       load();
-      const key = `${token || ''}|${registry ? 1 : 0}`;
+      const key = `${token || ''}|${account}|${registry ? 1 : 0}`;
       if (feedFor !== key) { feedFor = key; resetFeed(); if (atBottom) more(); }
     });
   });
@@ -66,6 +67,29 @@
     const cached = await cacheGet('playlists');
     if (Array.isArray(cached) && !useCloud()) items = cached;
     saved = (await idbAll('tracks').catch(() => [])).slice(-6).reverse().map(({ blob, ...rest }) => rest);
+    if (accountActive()) {
+      // Direct YouTube account: playlists, Liked Music and history come from
+      // the account. The phone's own playlists sit after them.
+      jumpBackIn().then((value) => { jump = value; }).catch(() => {});
+      try {
+        const data = await request('/api/playlists');
+        const list = Array.isArray(data) ? data : (data.playlists || []);
+        items = [...list, ...localSummaries()];
+        await cachePut('playlists', list);
+        const liked = list.find((item) => item.id === 'LM');
+        if (liked) {
+          const cachedDetail = await cacheGet('playlist:LM');
+          if (cachedDetail?.tracks?.length) picks = cachedDetail.tracks.slice(0, 12);
+          const detail = await request('/api/playlist/LM').catch(() => null);
+          const tracks = (detail && detail.tracks) || [];
+          if (tracks.length) {
+            picks = tracks.slice(0, 12);
+            await cachePut('playlist:LM', { id: 'LM', title: detail.title || 'Liked Music', tracks });
+          }
+        }
+      } catch { /* the home screen keeps what is on this phone */ }
+      return;
+    }
     if (useCloud() || !S.token) {
       // No computer: playlists and history live on this phone.
       items = localSummaries();
@@ -98,6 +122,14 @@
 </header>
 <div class="m-scroll body">
   <button class="search glass" onclick={() => showScreen('search')}><Icon name="search" size={19} /><span>Songs, artists, moods</span></button>
+
+  {#if standalone() && !S.account}
+    <button class="connect glass" onclick={openPairing}>
+      <span class="ring"><Icon name="user" size={18} /></span>
+      <span class="who"><strong>Connect YouTube</strong><small>See your playlists, Likes and recommendations</small></span>
+      <Icon name="forward" size={16} />
+    </button>
+  {/if}
 
   {#if picks.length}
     <h2 class="section-title">Quick picks</h2>
@@ -187,6 +219,11 @@
 <style>
   .body { flex: 1; min-height: 0; padding: 4px var(--m-pad) 24px; }
   .search { display: flex; align-items: center; gap: 10px; width: 100%; height: 48px; padding: 0 16px; border-radius: var(--r-pill); color: var(--text-3); font-size: 15px; }
+  .connect { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; margin-top: 10px; padding: 8px 14px; border-radius: 20px; text-align: left; color: var(--text-3); }
+  .connect .ring { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; flex: none; background: rgb(var(--accent-rgb) / 0.16); color: var(--accent); }
+  .connect .who { flex: 1; min-width: 0; display: grid; gap: 1px; }
+  .connect strong { color: var(--text-1); font-size: 15px; font-weight: 650; }
+  .connect small { color: var(--text-3); font-size: 12.5px; }
   .shelf { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; margin: 0 calc(var(--m-pad) * -1); padding: 0 var(--m-pad) 4px; scrollbar-width: none; scroll-padding: 0 var(--m-pad); }
   .shelf::-webkit-scrollbar { display: none; }
   .card { flex: none; width: 132px; display: grid; gap: 6px; text-align: left; scroll-snap-align: start; }

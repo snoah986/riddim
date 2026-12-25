@@ -3,7 +3,7 @@
 // On the published app (no computer) the library is the playlists kept on the
 // phone itself, so it works fully on its own.
 
-import { S, request, showToast, cacheGet, cachePut, idbAll, idbGet, useCloud } from './app.svelte.js';
+import { S, request, showToast, cacheGet, cachePut, idbAll, idbGet, useCloud, accountActive } from './app.svelte.js';
 import { readStore, writeStore } from './storage.js';
 
 export const L = $state({
@@ -89,6 +89,26 @@ export async function loadLibrary() {
   const cached = await cacheGet('playlists');
   if (!useCloud() && cached && cached.length) { L.items = cached; L.fromCache = true; L.status = 'done'; }
   L.saved = await idbAll('playlists').catch(() => []);
+  if (accountActive()) {
+    // Direct YouTube account: playlists come from the account, and the
+    // phone's own playlists stay at the top.
+    L.items = local;
+    L.fromCache = false;
+    L.status = local.length ? 'done' : 'loading';
+    try {
+      const data = await request('/api/playlists');
+      const items = Array.isArray(data) ? data : (data.playlists || []);
+      await cachePut('playlists', items);
+      L.items = [...local, ...items];
+      L.status = 'done';
+      warmPlaylistCache(items);
+    } catch {
+      L.items = local;
+      L.status = 'done';
+      showToast('Could not load your YouTube playlists');
+    }
+    return;
+  }
   if (useCloud() || !S.token) {
     // No computer needed: the phone's own playlists are the library.
     L.items = local;

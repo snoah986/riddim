@@ -2,7 +2,7 @@
 // tap, "Combine artists" blends and the "Jump back in" row. Needs a paired
 // player: a published host on its own has none of these routes.
 
-import { S, request, playList, send, showToast, useCloud, recentTracks } from './app.svelte.js';
+import { S, request, playList, send, showToast, useCloud, recentTracks, accountActive } from './app.svelte.js';
 import { readStore, writeStore } from './storage.js';
 import { localSummaries } from './library.svelte.js';
 import { mixRequest, appendSections, makeBlendCard } from '../../lib/mixes.js';
@@ -20,7 +20,8 @@ async function cloudFeed(page) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30000);
   try {
-    const response = await fetch('/api/home/feed?page=' + encodeURIComponent(page), { cache: 'no-store', signal: controller.signal });
+    const headers = accountActive() ? { 'X-Riddim-Account': S.account.token } : {};
+    const response = await fetch('/api/home/feed?page=' + encodeURIComponent(page), { cache: 'no-store', signal: controller.signal, headers });
     const data = await response.json().catch(() => ({}));
     if (response.ok) return data;
     const error = Error(data.error || `Feed failed (${response.status})`);
@@ -123,7 +124,7 @@ export async function findArtists(query) {
 
 /** "Jump back in": recent playlists, then recently played songs. */
 export async function jumpBackIn() {
-  if (useCloud() || !S.token) {
+  if ((useCloud() || !S.token) && !accountActive()) {
     return { playlists: localSummaries().slice(0, 8), tracks: recentTracks().slice(0, 20) };
   }
   const [hist, lists] = await Promise.allSettled([request('/api/stats/recent-history'), request('/api/playlists/recent')]);
