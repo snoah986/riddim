@@ -49,7 +49,7 @@
   {:else if L.filter === 'recaps' && !shown.length}
     <p class="empty">No recaps yet.<br />A recap shows here when the player makes one.</p>
   {:else if !shown.length}
-    <p class="empty">No playlists in this library.</p>
+    <p class="empty">No playlists yet.<br />Open any song and tap the add button to make one on this phone.</p>
   {:else}
     {#each shown as item (item.id)}
       <button class="lib" onclick={() => openPlaylist(item.id, item.title)}>

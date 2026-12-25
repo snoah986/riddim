@@ -20,12 +20,14 @@ function shape(lines, duration, extra = {}) {
  * @param {(path:string, options?:object) => Promise<any>} request  the phone client
  * @param {(moved: any) => void} [onMoved]  gets the lyrics again once they're moved to a video intro
  */
-export async function loadPhoneLyrics(track, seconds, request, onMoved) {
+export async function loadPhoneLyrics(track, seconds, request, onMoved, canAlign = true) {
   const id = track.videoId || track.id;
   // Saved words play offline too.
   // A longer music-video upload: move the words to where the song starts.
-  // It runs after the words are on screen and moves them in place.
+  // It runs after the words are on screen and moves them in place. The
+  // published phone app has no intro finder, so it just shows the words.
   const align = (result) => {
+    if (!canAlign) return result;
     alignToUpload(result, track, (q) => request('/api/video-offset?' + new URLSearchParams(q), { retry: false, timeout: 25000 }))
       .then((r) => { if (r.shift) onMoved?.({ ...r }); })
       .catch(() => {});

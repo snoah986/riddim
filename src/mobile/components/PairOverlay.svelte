@@ -9,12 +9,12 @@
   let code = $state('');
   let input = $state();
   const mode = $derived(S.pair.mode);
-  const title = $derived(mode === 'pairing' ? 'Pairing this phone' : mode === 'resume' ? 'Reconnecting' : 'Pair this phone');
-  const copy = $derived(mode === 'pairing' ? 'Hold on' : mode === 'resume' ? 'This phone is already paired' : 'Scan the code or type it');
-  const note = $derived(S.pair.note || 'Open Settings → Phone & Remote in Riddim on your computer. Tap Scan QR code here and point the camera at it, or type the six-digit code. One pair is saved for good.');
+  const title = $derived(mode === 'pairing' ? 'Connecting your computer' : mode === 'resume' ? 'Reconnecting' : 'Use your YouTube account');
+  const copy = $derived(mode === 'pairing' ? 'Hold on' : mode === 'resume' ? 'Your computer is offline' : 'Optional: connect Riddim on your computer');
+  const note = $derived(S.pair.note || 'Pair to bring in your YouTube account: your playlists, library and history. Without a computer the phone still plays, searches, makes mixes, shows lyrics and keeps its own playlists. In Riddim on your computer open Settings → Phone & Remote, then tap Scan QR code here or type the six-digit code.');
   // A party guest never needs to pair; a paired or standalone phone can close this.
   const visible = $derived(S.pair.show && !P.joinCode && !(P.guest && P.party));
-  const closable = $derived(!!S.token || standalone() || (mode === 'pairing' && !S.pairBusy));
+  const closable = $derived(!!S.token || !!S.registry || standalone() || (mode === 'pairing' && !S.pairBusy));
 
   $effect(() => { if (visible && !mode) setTimeout(() => { if (input && !code) input.focus(); }, 60); });
   function go(event) { event?.preventDefault(); submitPairCode(code); }

@@ -32,6 +32,17 @@ def test_parse_yrc_keeps_word_boundaries():
     assert line["words"][0]["parts"][1] == {"text": "lo", "start": 1.3, "end": 1.5}
 
 
+def test_parse_yrc_handles_song_absolute_offsets():
+    yrc = "[6190,4440](6190,2190,0)Hello(8380,540,0), (8920,360,0)it's (9280,1350,0)me"
+    (line,) = parse_yrc(yrc)
+    assert line["start"] == 6.19 and line["end"] == 10.63
+    assert line["text"] == "Hello, it's me"
+    assert line["words"][0]["text"] == "Hello,"
+    assert line["words"][0]["start"] == 6.19 and line["words"][0]["end"] == 8.92
+    assert [part["text"] for part in line["words"][0]["parts"]] == ["Hello", ","]
+    assert line["words"][1]["start"] == 8.92 and line["words"][1]["end"] == 9.28
+
+
 def test_parse_richsync_times_each_word_to_the_next_chunk():
     body = json.dumps([
         {"ts": 10.0, "te": 12.0, "x": "Let it go",

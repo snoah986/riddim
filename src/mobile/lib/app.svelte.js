@@ -112,7 +112,7 @@ export function showPairOverlay(show, message, mode) {
   S.pair = { show: !!show, mode: mode || '', note: message || (show ? S.pair.note : '') };
   if (show && !message && !mode) S.pair.note = '';
 }
-export const openPairing = () => showPairOverlay(true, 'Enter the six-digit code from the player, or scan its QR code.', 'pairing');
+export const openPairing = () => showPairOverlay(true, '', '');
 
 export const standalone = () => S.registry && !S.token;
 export const useCloud = () => S.registry && (!S.token || S.offlineTicks > 2);
@@ -176,10 +176,59 @@ function hashDirect() {
 // on the player. Never retried, never awaited, never shown to the user.
 const SYNC_TAG = (() => { try { let tag = sessionStorage.getItem('myriddim.syncTag'); if (!tag) { tag = 'ph-' + Math.random().toString(36).slice(2, 7); sessionStorage.setItem('myriddim.syncTag', tag); } return tag; } catch { return 'ph-x'; } })();
 export function syncLog(line) {
-  try { request('/api/debug/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ line: `${SYNC_TAG} ${line}` }), retry: false, timeout: 4000 }).catch(() => {}); } catch { /* diagnostic only */ }
+  // The sync log lives on the paired computer. With no computer there is
+  // nowhere to write it, so skip the request (no 404 in the console).
+  try {
+    if (useCloud() || standalone() || !S.token) return;
+    request('/api/debug/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ line: `${SYNC_TAG} ${line}` }), retry: false, timeout: 4000 }).catch(() => {});
+  } catch { /* diagnostic only */ }
+}
+
+// Paths the published Worker serves itself. On the published page (no paired
+// computer, or the computer is asleep) these go to the phone's own origin so
+// the app works on its own. The computer is only needed for the YouTube account
+// and the remote-control link.
+const CLOUD_PATHS = ['/api/home/', '/api/mix/', '/api/lyrics', '/api/karaoke-lyrics', '/api/discover/', '/api/search'];
+
+async function cloudRequest(path, options, attempt = 0) {
+  const settings = Object.assign({}, options || {});
+  const timeout = Number(settings.timeout) || 20000;
+  const canRetry = settings.retry !== false && (!settings.method || settings.method === 'GET');
+  delete settings.timeout; delete settings.retry;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    const next = Object.assign({ cache: 'no-store' }, settings, { signal: controller.signal });
+    const response = await fetch(path, next);
+    if (!response.ok) {
+      if (response.status === 429 && attempt < 1) {
+        await sleep(1500);
+        return await cloudRequest(path, options, attempt + 1);
+      }
+      if (response.status >= 500 && attempt < 1 && canRetry) {
+        await sleep(500);
+        return await cloudRequest(path, options, attempt + 1);
+      }
+      const data = await response.json().catch(() => ({}));
+      const said = typeof data.error === 'string' && data.error.length < 140 ? data.error : '';
+      const error = Error(said || `Request failed (${response.status})`);
+      error.status = response.status;
+      throw error;
+    }
+    return await response.json();
+  } catch (error) {
+    if (attempt < 1 && canRetry && !(error && error.status >= 400 && error.status < 500)) {
+      await sleep(500);
+      return await cloudRequest(path, options, attempt + 1);
+    }
+    throw error;
+  } finally { clearTimeout(timer); }
 }
 
 export async function request(path, options, attempt = 0) {
+  if (useCloud() && CLOUD_PATHS.some((prefix) => path.startsWith(prefix))) {
+    return await cloudRequest(path, options, attempt);
+  }
   // A dead tunnel can leave a fetch hanging for minutes; fail fast so the
   // reconnect loop gets a chance to find the desktop's new address. Library
   // reads get a longer window and one retry; reads sync stays quick.
@@ -407,11 +456,22 @@ async function boot() {
     try { await pairWithLink(linkCode); return; }
     catch (error) { showPairOverlay(true, (error && error.message) || 'The player did not answer. Keep the player open, then try again.', 'pairing'); return; }
   } else if (S.device && S.device.id && S.device.secret) {
-    // This phone paired before: keep trying, never demand a code again.
-    showPairOverlay(true, 'Your player is offline. This page reconnects by itself when the player is back. You can also enter a new code.', 'resume');
+    // This phone paired before. On the published app the computer is
+    // optional: keep playing on the phone and reconnect quietly in the
+    // background so the YouTube account comes back when the computer wakes.
     clearInterval(resumeTimer);
-    resumeTimer = setInterval(() => { if (!S.token && S.registry) resumeSession(); }, 5000);
-  } else if (standalone()) {
+    if (S.registry) {
+      S.playTarget = 'phone';
+      setItem('myriddim.playTarget', 'phone');
+      showPairOverlay(false);
+      render();
+      resumeSession();
+      resumeTimer = setInterval(() => { if (!S.token && S.registry) resumeSession(); }, 15000);
+    } else {
+      showPairOverlay(true, 'Your player is offline. This page reconnects by itself when the player is back. You can also enter a new code.', 'resume');
+      resumeTimer = setInterval(() => { if (!S.token && S.registry) resumeSession(); }, 5000);
+    }
+  } else if (standalone() || S.registry) {
     // The published app runs on its own: no computer, no pairing.
     S.playTarget = 'phone';
     setItem('myriddim.playTarget', 'phone');
@@ -654,8 +714,18 @@ export function runSheet(action) {
   if (action === 'phone') { setPlayTarget('phone'); if (track) playOnPhone(track, [track], 0); return; }
   if (action === 'desktop') { setPlayTarget('desktop'); if (chosen) send('play_track', chosen); return; }
   if (action === 'radio') { startRadio(track); return; }
-  if (action === 'queue') { if (!track) { showToast('Nothing is playing'); return; } send('queue_track', track); showToast('Added to queue'); return; }
-  if (action === 'next') { if (!track) { showToast('Nothing is playing'); return; } send('play_next', track); showToast('Plays next'); return; }
+  if (action === 'queue') {
+    if (!track) { showToast('Nothing is playing'); return; }
+    if (queueLocal(track, false)) showToast('Added to queue');
+    else { send('queue_track', track); showToast('Added to queue'); }
+    return;
+  }
+  if (action === 'next') {
+    if (!track) { showToast('Nothing is playing'); return; }
+    if (queueLocal(track, true)) showToast('Plays next');
+    else { send('play_next', track); showToast('Plays next'); }
+    return;
+  }
   if (action === 'upnext') { openPlayer(); S.drawer = 'queue'; return; }
   if (action === 'lyrics') { openPlayer(); S.lyricsView = true; loadLyrics(nowTrack()); }
 }
@@ -670,7 +740,7 @@ export async function loadLyrics(track) {
   const seconds = S.local ? Math.round(Number(localAudio().duration) || 0) : Math.round(Number(S.rs.duration) || 0);
   try {
     const moved = (data) => { if (requestId === lyricsRequest) S.lyrics = { for: id, status: 'done', data }; };
-    const data = await loadPhoneLyrics(track, seconds, request, moved);
+    const data = await loadPhoneLyrics(track, seconds, request, moved, !useCloud());
     if (requestId === lyricsRequest) S.lyrics = { for: id, status: 'done', data };
   } catch {
     if (requestId === lyricsRequest) S.lyrics = { for: id, status: 'done', data: { mode: 'none', lines: [], plain: '' } };
@@ -1270,9 +1340,47 @@ export function setDj(on) {
   showToast(S.dj ? 'DJ transitions on' : 'DJ transitions off');
 }
 
+// Local queue edits work on the phone itself (standalone play, or Play on
+// this phone while paired). Without a song loaded yet, the first one starts.
+export function queueLocal(track, next = false) {
+  if (!track) return false;
+  const item = { ...track, videoId: track.videoId || track.id };
+  if (!S.local) {
+    S.localQueue = [item];
+    playOnPhone(item, [item], 0, { fromQueue: true });
+    return true;
+  }
+  if (next) {
+    const at = S.localIndex + 1;
+    S.localQueue = [...S.localQueue.slice(0, at), item, ...S.localQueue.slice(at)];
+  } else {
+    S.localQueue = [...S.localQueue, item];
+  }
+  preloadNext();
+  return true;
+}
+
+// Recently played on this phone, so "Jump back in" works without a computer.
+const RECENT_KEY = 'myriddim.recentTracks';
+export function recentTracks() {
+  const list = readStore(RECENT_KEY);
+  return Array.isArray(list) ? list.filter((item) => item && (item.videoId || item.id)) : [];
+}
+function rememberRecent(track) {
+  const id = trackIdOf(track);
+  if (!id) return;
+  const entry = {
+    videoId: track.videoId || track.id || id, id,
+    title: track.title || '', artist: track.artist || '',
+    thumbnail: track.thumbnail || track.art || '', source: track.source || 'youtube',
+  };
+  const next = [entry, ...recentTracks().filter((item) => (item.videoId || item.id) !== id)];
+  writeStore(RECENT_KEY, next.slice(0, 30));
+}
+
 // ---- smart radio on the phone ------------------------------------------------------
 let station = null, radioBusy = false;
-const canRadio = (track) => !!track && !!S.token && !useCloud()
+const canRadio = (track) => !!track && (!!S.token || !!S.registry)
   && (trackSources.get(String(track.videoId || track.id))?.source || track.source || 'youtube') === 'youtube';
 
 function setRadio(track) {
@@ -1285,7 +1393,7 @@ function setRadio(track) {
 /** "Start radio" from the song menu. */
 export function startRadio(track) {
   if (!track) { showToast('Nothing to start a radio from'); return; }
-  if (!canRadio(track)) { showToast('Radio needs the phone paired with Riddim on your computer'); return; }
+  if (!canRadio(track)) { showToast('Radio needs a YouTube song'); return; }
   if (S.playTarget !== 'phone') setPlayTarget('phone');
   playOnPhone(track, [track], 0, { radio: track });
 }
@@ -1393,6 +1501,7 @@ export async function playOnPhone(item, list, index, opts = {}) {
   S.localQueue = queue;
   S.localIndex = Math.max(0, Math.min(Number(index) || 0, queue.length - 1));
   S.local = { ...queue[S.localIndex] };
+  rememberRecent(S.local);
   const retryKey = String(id);
   if (cloudRetryKey !== retryKey) {
     cloudRetryKey = retryKey; cloudRetries = 0;
@@ -2037,7 +2146,7 @@ export function start() {
   }
   // If the host never answers, surface the fallback; later successful syncs
   // hide it again.
-  setTimeout(() => { if (!S.booted && !S.pair.show && !(S.device && S.device.id) && !standalone()) showConnectionError(); }, 9000);
+  setTimeout(() => { if (!S.booted && !S.pair.show && !(S.device && S.device.id) && !S.registry) showConnectionError(); }, 9000);
   initParty();
 }
 

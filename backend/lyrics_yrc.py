@@ -28,6 +28,7 @@ def _text(value):
 
 
 _JOIN_LETTER_RE = re.compile(r"[A-Za-z\u00c0-\u024f\u0400-\u04ff'\u2019-]")
+_JOIN_PUNCT_RE = re.compile(r"[^\w\s]")
 
 
 def join_timed_tokens(tokens):
@@ -54,8 +55,10 @@ def join_timed_tokens(tokens):
             and previous_raw
             and not previous_raw[-1].isspace()
             and not raw[0].isspace()
-            and _JOIN_LETTER_RE.match(previous_raw[-1])
-            and _JOIN_LETTER_RE.match(raw[0])
+            and (
+                (_JOIN_LETTER_RE.match(previous_raw[-1]) and _JOIN_LETTER_RE.match(raw[0]))
+                or _JOIN_PUNCT_RE.match(raw[0])
+            )
         )
         part = {"text": text, "start": round(start, 3), "end": round(max(start, end), 3)}
         if glued:
@@ -73,20 +76,40 @@ def join_timed_tokens(tokens):
 
 
 def parse_yrc(yrc_string):
-    """Parse NetEase YRC text into line and word timing spans in seconds."""
+    """Parse NetEase YRC text into line and word timing spans in seconds.
+
+    Accepts both the line-relative and the song-absolute token offsets that
+    NetEase has shipped, so a payload change cannot push every word late.
+    """
     lines = []
     for raw_line in str(yrc_string or "").splitlines():
         match = _LINE_RE.match(raw_line.strip())
         if not match:
             continue
-        line_start = int(match.group(1)) / 1000.0
-        line_duration = int(match.group(2)) / 1000.0
-        tokens = []
+        line_start_ms = int(match.group(1))
+        line_duration_ms = int(match.group(2))
+        line_start = line_start_ms / 1000.0
+        line_duration = line_duration_ms / 1000.0
+        raw_tokens = []
         for word_match in _WORD_RE.finditer(match.group(3)):
-            word_offset = max(0, int(word_match.group(1))) / 1000.0
-            word_duration = max(0, int(word_match.group(2))) / 1000.0
-            start = line_start + word_offset
-            tokens.append((word_match.group(3), start, start + word_duration))
+            raw_tokens.append((
+                word_match.group(3),
+                max(0, int(word_match.group(1))),
+                max(0, int(word_match.group(2))),
+            ))
+        # Newer NetEase YRC payloads time every token from the start of the
+        # song; older payloads time them from the start of the line. A token
+        # offset at or past the line start (or an end past the line's own
+        # length) marks the absolute kind.
+        absolute = bool(raw_tokens) and line_start_ms > 0 and (
+            raw_tokens[0][1] >= line_start_ms
+            or max(offset + duration for _, offset, duration in raw_tokens) > line_duration_ms + 100
+        )
+        tokens = []
+        for text, offset_ms, duration_ms in raw_tokens:
+            start_ms = offset_ms if absolute else line_start_ms + offset_ms
+            start = start_ms / 1000.0
+            tokens.append((text, start, start + duration_ms / 1000.0))
         words = join_timed_tokens(tokens)
         if words:
             lines.append({

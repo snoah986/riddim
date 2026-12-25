@@ -27,7 +27,7 @@
       <div class="handle"></div>
       {#if S.sheetTrack}<p class="sheet-title ellipsis">{S.sheetTrack.title}</p>{/if}
       {#each MORE as [action, icon, label]}
-        {#if (action !== 'desktop' && action !== 'next' && action !== 'radio') || S.token}
+        {#if action !== 'desktop' || S.token}
           <button class="sheet-row" role="menuitem" onclick={() => (action === 'playlist' ? openAddSheet(S.sheetTrack || nowTrack()) : runSheet(action))}><Icon name={icon} size={21} /><span class="grow">{label}</span></button>
         {/if}
       {/each}

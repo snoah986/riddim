@@ -2,8 +2,9 @@
 // tap, "Combine artists" blends and the "Jump back in" row. Needs a paired
 // player: a published host on its own has none of these routes.
 
-import { S, request, playList, send, showToast, useCloud } from './app.svelte.js';
+import { S, request, playList, send, showToast, useCloud, recentTracks } from './app.svelte.js';
 import { readStore, writeStore } from './storage.js';
+import { localSummaries } from './library.svelte.js';
 import { mixRequest, appendSections, makeBlendCard } from '../../lib/mixes.js';
 
 export const F = $state({ sections: [], page: 0, hasMore: true, loading: false, failed: false, busy: null, blends: readStore('myriddim.blends') || [] });
@@ -122,9 +123,14 @@ export async function findArtists(query) {
 
 /** "Jump back in": recent playlists, then recently played songs. */
 export async function jumpBackIn() {
+  if (useCloud() || !S.token) {
+    return { playlists: localSummaries().slice(0, 8), tracks: recentTracks().slice(0, 20) };
+  }
   const [hist, lists] = await Promise.allSettled([request('/api/stats/recent-history'), request('/api/playlists/recent')]);
-  return {
-    playlists: lists.status === 'fulfilled' ? (lists.value.playlists || []).filter((p) => p && p.id && p.title) : [],
-    tracks: hist.status === 'fulfilled' ? uniqueTracks(hist.value.tracks).slice(0, 20) : [],
-  };
+  const playlists = lists.status === 'fulfilled' ? (lists.value.playlists || []).filter((p) => p && p.id && p.title) : [];
+  const tracks = hist.status === 'fulfilled' ? uniqueTracks(hist.value.tracks).slice(0, 20) : [];
+  if (!playlists.length && !tracks.length) {
+    return { playlists: localSummaries().slice(0, 8), tracks: recentTracks().slice(0, 20) };
+  }
+  return { playlists, tracks };
 }

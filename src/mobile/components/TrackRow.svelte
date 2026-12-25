@@ -47,7 +47,7 @@
       {#if busy}<span class="dots">…</span>{:else}<Icon name={saved || done ? 'check' : 'download'} size={19} />{/if}
     </button>
   {/if}
-  {#if !offline && item.source !== 'soundcloud' && S.token}
+  {#if !offline && item.source !== 'soundcloud' && (S.token || S.registry)}
     <button class="act" class:on={queued} onclick={() => openAddSheet(item)} aria-label="Add to playlist or queue" data-no-longpress>
       <Icon name={queued ? 'check' : 'listAdd'} size={20} />
     </button>

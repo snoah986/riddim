@@ -12,7 +12,7 @@
   import { F, resetFeed, loadMoreFeed, retryFeed, playMix, playTracks, forgetBlend, jumpBackIn } from '../lib/feed.svelte.js';
   import { greeting } from '../../lib/format.js';
   import { S, request, showScreen, openPairing, playList, playSavedTrack, cacheGet, cachePut, idbAll, useCloud } from '../lib/app.svelte.js';
-  import { openPlaylist } from '../lib/library.svelte.js';
+  import { openPlaylist, localSummaries, localPlaylists } from '../lib/library.svelte.js';
   import { runSearch } from '../lib/search.svelte.js';
 
   const MOODS = ['Chill', 'Workout', 'Party', 'Focus', 'Late night', 'Throwbacks'];
@@ -64,10 +64,17 @@
 
   async function load() {
     const cached = await cacheGet('playlists');
-    if (Array.isArray(cached)) items = cached;
+    if (Array.isArray(cached) && !useCloud()) items = cached;
     saved = (await idbAll('tracks').catch(() => [])).slice(-6).reverse().map(({ blob, ...rest }) => rest);
+    if (useCloud() || !S.token) {
+      // No computer: playlists and history live on this phone.
+      items = localSummaries();
+      const first = localPlaylists().find((pl) => pl.tracks && pl.tracks.length);
+      picks = first ? first.tracks.slice(0, 12) : [];
+      jumpBackIn().then((value) => { jump = value; }).catch(() => {});
+      return;
+    }
     if (S.token) jumpBackIn().then((value) => { jump = value; }).catch(() => {});
-    if (useCloud()) return;
     try {
       const data = await request('/api/playlists');
       const list = Array.isArray(data) ? data : (data.playlists || []);
@@ -87,7 +94,7 @@
 
 <header class="m-head">
   <div><small>{hello}</small><h1>Riddim</h1></div>
-  <div class="m-actions"><button class="round" onclick={() => (S.drawer = 'wrapped')} aria-label="Your Wrapped"><Icon name="wrapped" size={20} /></button><button class="round" onclick={openPairing} aria-label="Pairing code"><Icon name="qr" size={20} /></button></div>
+  <div class="m-actions">{#if S.token}<button class="round" onclick={() => (S.drawer = 'wrapped')} aria-label="Your Wrapped"><Icon name="wrapped" size={20} /></button>{/if}<button class="round" onclick={openPairing} aria-label="Connect YouTube account"><Icon name="user" size={20} /></button></div>
 </header>
 <div class="m-scroll body">
   <button class="search glass" onclick={() => showScreen('search')}><Icon name="search" size={19} /><span>Songs, artists, moods</span></button>
@@ -113,7 +120,7 @@
     </div>
   {/if}
 
-  {#if S.token}<ArtistMixer />{/if}
+  <ArtistMixer />
 
   {#if F.blends.length}
     <h2 class="section-title">Your blends</h2>

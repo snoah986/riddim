@@ -10,7 +10,7 @@
   import StageVideo from './StageVideo.svelte';
   import { art } from '../../lib/format.js';
   import {
-    S, nowTrack, isPlaying, standalone, togglePlayback, transportStep, toggleShuffle, toggleRepeat, closePlayer,
+    S, nowTrack, isPlaying, standalone, useCloud, togglePlayback, transportStep, toggleShuffle, toggleRepeat, closePlayer,
     openDrawer, downloadCurrent, reconnectNow, setVolume, toggleLyrics, lyricClock, seekLyric, showScreen,
   } from '../lib/app.svelte.js';
   import { P, partyActive, voteSkip } from '../lib/party.svelte.js';
@@ -20,7 +20,7 @@
   const playing = $derived(isPlaying());
   const conn = $derived(
     S.local ? ['Playing here', true]
-    : standalone() ? ['On this phone', true]
+    : standalone() || useCloud() ? ['On this phone', true]
     : !S.token ? [S.device?.id ? 'Reconnecting…' : 'Not paired', false]
     : S.offlineTicks > 2 ? ['Reconnecting…', false]
     : S.stateStale ? ['Computer offline', false]

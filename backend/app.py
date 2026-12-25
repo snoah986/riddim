@@ -73,6 +73,7 @@ try:
     from .radio import normalize_radio_tracks
     from .party import PARTY_STORE, PartyStore
     from .lyrics_yrc import build_cadence_lines, fetch_musixmatch_richsync, fetch_netease_yrc
+    from . import lyrics_align
     from .tunnel import TUNNEL_MANAGER
     from .remote_access import RemoteAccess
     from .registry import DeviceRegistry
@@ -83,6 +84,7 @@ except ImportError:
     from radio import normalize_radio_tracks
     from party import PARTY_STORE, PartyStore
     from lyrics_yrc import build_cadence_lines, fetch_musixmatch_richsync, fetch_netease_yrc
+    import lyrics_align
     from tunnel import TUNNEL_MANAGER
     from remote_access import RemoteAccess
     from registry import DeviceRegistry
@@ -657,6 +659,7 @@ STATS_PATH = DATA_DIR / "stats.db"
 # so credentials, stats, cache metadata, and audio all live under DATA_DIR.
 LIBRARY_CACHE_PATH = DATA_DIR / "library_cache.json"
 CACHE_DIR = DATA_DIR / "audio_cache"
+ALIGN_CACHE_DIR = CACHE_DIR / "align"
 CACHE_LIMIT_BYTES = 1024 ** 3  # 1 GB default LRU ceiling
 SETTINGS_PATH = DATA_DIR / "settings.json"
 # Device identity and phone tokens persist here so a restart or a paused
@@ -3287,20 +3290,89 @@ def lyrics():
     return jsonify({"synced": False, "text": plain, "lines": []})
 
 
+def _line_lyrics_for_alignment(title, artist, seconds, track_id):
+    """Timed lyric text for the forced aligner, from the usual sources."""
+    search_title, search_artist = title[:200], artist[:200]
+    try:
+        for record in rank_lyric_records(
+            fetch_lrclib_records(search_title, search_artist), search_title, search_artist, seconds
+        ):
+            if record.get("synced"):
+                lines = parse_lrc(record["synced"])
+                if lines:
+                    return lines, record.get("duration")
+    except Exception:
+        pass
+    try:
+        for record in rank_lyric_records(fetch_netease_records(title, artist), title, artist, seconds)[:2]:
+            lines = [
+                line for line in parse_lrc(load_netease_lyrics(record))
+                if not _LYRIC_CREDIT_RE.match(line["text"])
+            ]
+            if lines:
+                return lines, record.get("duration")
+    except Exception:
+        pass
+    try:
+        client = get_yt()
+        if client is not None and valid_video_id(track_id):
+            watch = client.get_watch_playlist(videoId=track_id, limit=1)
+            lyrics_ref = watch.get("lyrics", {})
+            lyrics_id = lyrics_ref.get("browseId") if isinstance(lyrics_ref, dict) else lyrics_ref
+            result = client.get_lyrics(lyrics_id) if lyrics_id and hasattr(client, "get_lyrics") else {}
+            lines = parse_lrc((result or {}).get("lyrics", ""))
+            if lines:
+                return lines, None
+    except Exception:
+        pass
+    return [], None
+
+
 @app.get("/api/karaoke-lyrics")
 @rate_limit("karaoke-lyrics", 8, 10)
 def karaoke_lyrics():
-    """Return syllable-level lyrics without local audio/ML processing.
+    """Return word and letter timing for the song that is playing.
 
-    NetEase YRC is preferred for true word timing, then Musixmatch rich sync.
-    If neither has the song, the ordinary timed-line sources are expanded by
-    the small cadence heuristic.
-    The response remains compatible with the regular lyric line schema.
+    With an ElevenLabs key and the song's audio, the lyric is force-aligned to
+    the recording and every character gets its real start and end (cached per
+    video id). Without a key or audio, NetEase YRC is preferred for true word
+    timing, then Musixmatch rich sync, then the cadence estimate. The response
+    remains compatible with the regular lyric line schema.
     """
     title, artist = clean_track_meta(request.args.get("title"), request.args.get("artist"))
     duration = request.args.get("duration") or ""
+    track_id = clean(request.args.get("track_id"))
     try:
         seconds = parse_duration(duration)
+        # Force alignment needs the song's audio, so it only runs with an
+        # explicit key and a real video id. It is cached per video id.
+        align_key = lyrics_align.get_api_key(DATA_DIR)
+        if align_key and valid_video_id(track_id):
+            aligned = lyrics_align.read_cached_alignment(ALIGN_CACHE_DIR, track_id)
+            if aligned:
+                return jsonify(with_media_delta({
+                    "source": "elevenlabs_forced", "precise": True, "aligned": True,
+                    "lines": aligned,
+                }, seconds))
+            raw_lines, record_seconds = _line_lyrics_for_alignment(title, artist, seconds, track_id)
+            transcript = [line["text"] for line in raw_lines if line.get("text")]
+            if transcript:
+                audio_path = cached_audio(track_id)
+                if audio_path is None:
+                    try:
+                        audio_path = fetch_audio_file(track_id, timeout=75)
+                    except Exception:
+                        audio_path = None
+                aligned = (
+                    lyrics_align.align_lyrics(transcript, audio_path, align_key, timeout=150)
+                    if audio_path else None
+                )
+                if aligned:
+                    lyrics_align.save_cached_alignment(ALIGN_CACHE_DIR, track_id, aligned)
+                    return jsonify(with_media_delta({
+                        "source": "elevenlabs_forced", "precise": True, "aligned": True,
+                        "lines": aligned, "duration": record_seconds,
+                    }, seconds))
         # Every answer carries the matched recording's length and, through
         # with_media_delta, how much longer this upload is, so the player can
         # line the words up with a music-video intro.

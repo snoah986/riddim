@@ -1,9 +1,10 @@
 // Phone playlist edits: the Add sheet (play next, queue, add to a playlist or
-// make a new one) and reorder/remove inside an open playlist. Every write goes
-// to the computer over the paired link, which saves it to YouTube Music.
+// make a new one) and reorder/remove inside an open playlist. On the phone
+// itself playlists are kept on this device, so the app works with no computer.
+// When paired to the computer, YouTube Music playlists are saved there too.
 
-import { S, request, send, showToast, cachePut } from './app.svelte.js';
-import { L } from './library.svelte.js';
+import { S, request, send, showToast, cachePut, useCloud, queueLocal } from './app.svelte.js';
+import { L, localPlaylists, localSummaries, createLocalPlaylist, addToLocalPlaylist, removeFromLocalPlaylist, moveInLocalPlaylist, isLocalPlaylist } from './library.svelte.js';
 import { getItem, setItem } from './storage.js';
 
 export const P = $state({
@@ -36,28 +37,44 @@ export function ownedPlaylists() {
     .map(({ p }) => p);
 }
 
-export function canEditPlaylists() { return !!S.token; }
+export function canEditPlaylists() { return true; }
+const localOnly = () => useCloud() || !S.token;
+
+function localMembership(trackId) {
+  const map = {};
+  for (const pl of localPlaylists()) {
+    map[pl.id] = pl.tracks.some((item) => idOf(item) === trackId);
+  }
+  return map;
+}
 
 /** Open the Add sheet for a song (the row's add button, or "Add to playlist" in the song menu). */
 export async function openAddSheet(track) {
   if (!track) return;
   S.sheetTrack = track;
   S.sheet = 'add';
-  if (!canEditPlaylists() || !isYouTube(track)) return;
+  if (!isYouTube(track)) return;
+  const id = idOf(track);
+  if (localOnly()) {
+    L.items = localSummaries();
+    if (id) P.membership = { ...P.membership, [id]: localMembership(id) };
+    return;
+  }
   if (!L.items.length) {
     P.loading = true;
     try {
       const data = await request('/api/playlists');
-      L.items = Array.isArray(data) ? data : (data.playlists || []);
+      const remote = Array.isArray(data) ? data : (data.playlists || []);
+      L.items = [...localSummaries(), ...remote];
     } catch { /* the sheet says the list could not load */ }
     finally { P.loading = false; }
   }
-  const id = idOf(track);
   if (id && !P.membership[id]) {
+    const own = localMembership(id);
     try {
       const data = await request('/api/playlist/membership?video_id=' + encodeURIComponent(id), { timeout: 30000 });
-      P.membership = { ...P.membership, [id]: data.membership || {} };
-    } catch { /* unknown: rows show a plain plus */ }
+      P.membership = { ...P.membership, [id]: { ...own, ...(data.membership || {}) } };
+    } catch { P.membership = { ...P.membership, [id]: own }; }
   }
 }
 
@@ -77,22 +94,45 @@ function post(path, body) {
 export function queueNext(track) {
   if (!track) return;
   S.queueAdded = [...S.queueAdded, idOf(track)];
-  send('play_next', track, false);
+  if (S.playTarget === 'phone' || localOnly()) queueLocal(track, true);
+  else send('play_next', track, false);
   showToast('Plays next');
 }
 export function queueLast(track) {
   if (!track) return;
   S.queueAdded = [...S.queueAdded, idOf(track)];
-  send('queue_track', track, false);
+  if (S.playTarget === 'phone' || localOnly()) queueLocal(track, false);
+  else send('queue_track', track, false);
   showToast('Added to queue');
 }
 
 export async function togglePlaylist(track, playlist) {
-  if (!track || P.busy) return;
+  if (!track || P.busy || !playlist) return;
   P.busy = playlist.id;
   const id = idOf(track);
+  const had = inPlaylist(track, playlist.id);
   try {
-    if (inPlaylist(track, playlist.id)) {
+    if (isLocalPlaylist(playlist.id) || localOnly()) {
+      if (had) {
+        removeFromLocalPlaylist(playlist.id, id);
+        setMember(track, playlist.id, false);
+        dropCachedPlaylist(playlist.id);
+        showToast(`Removed from ${playlist.title}`);
+      } else {
+        if (!addToLocalPlaylist(playlist.id, track)) showToast(`Already in ${playlist.title}`);
+        else showToast(`Added to ${playlist.title}`);
+        setMember(track, playlist.id, true);
+        rememberUse(playlist.id);
+        dropCachedPlaylist(playlist.id);
+      }
+      if (localOnly()) L.items = localSummaries();
+      else {
+        L.items = L.items.map((p) => (p.id === playlist.id
+          ? { ...p, count: Math.max(0, (Number(p.count) || 0) + (had ? -1 : 1)) } : p));
+      }
+      return;
+    }
+    if (had) {
       await post('/api/playlist/remove-track', { playlist_id: playlist.id, video_id: id, set_video_id: track.setVideoId || undefined });
       setMember(track, playlist.id, false);
       dropCachedPlaylist(playlist.id);
@@ -106,7 +146,7 @@ export async function togglePlaylist(track, playlist) {
     }
   } catch (error) {
     if (error && error.status === 409) { setMember(track, playlist.id, true); showToast(`Already in ${playlist.title}`); }
-    else showToast((error && error.message && !/^Request failed/.test(error.message)) ? error.message : 'Could not save that. Is the computer on?');
+    else showToast((error && error.message && !/^Request failed/.test(error.message)) ? error.message : 'Could not save that. Try again.');
   } finally { P.busy = ''; }
 }
 
@@ -115,6 +155,14 @@ export async function createWithTrack(title, track) {
   if (!name || P.busy) return false;
   P.busy = 'new';
   try {
+    if (localOnly()) {
+      const made = createLocalPlaylist(name, track);
+      rememberUse(made.id);
+      if (track) setMember(track, made.id, true);
+      L.items = localSummaries();
+      showToast(track ? `Made ${name} with this song` : `Made ${name}`);
+      return true;
+    }
     const res = await post('/api/playlist/create', { title: name, description: '' });
     if (res && res.id && track) {
       try { await post('/api/playlist/add-track', { playlist_id: res.id, video_id: idOf(track) }); setMember(track, res.id, true); }
@@ -127,7 +175,7 @@ export async function createWithTrack(title, track) {
     showToast(track ? `Made ${name} with this song` : `Made ${name}`);
     return true;
   } catch {
-    showToast('Could not make that playlist. Is the computer on?');
+    showToast('Could not make that playlist. Try again.');
     return false;
   } finally { P.busy = ''; }
 }
@@ -161,6 +209,10 @@ export function moveInOpen(from, to) {
   const [t] = list.splice(from, 1);
   list.splice(to, 0, t);
   setOpenTracks(pl.id, list);
+  if (isLocalPlaylist(pl.id) || localOnly()) {
+    if (!moveInLocalPlaylist(pl.id, from, to)) setOpenTracks(pl.id, before);
+    return;
+  }
   const next = list[to + 1] || null;
   enqueue(async () => {
     try {
@@ -180,6 +232,13 @@ export function removeFromOpen(track) {
   if (!pl || !pl.owned || pl.offline) return;
   const before = [...pl.tracks];
   setOpenTracks(pl.id, before.filter((x) => rowKey(x) !== rowKey(track)));
+  if (isLocalPlaylist(pl.id) || localOnly()) {
+    removeFromLocalPlaylist(pl.id, idOf(track));
+    setMember(track, pl.id, false);
+    if (localOnly()) L.items = localSummaries();
+    showToast('Removed from playlist');
+    return;
+  }
   enqueue(async () => {
     try {
       await post('/api/playlist/remove-track', { playlist_id: pl.id, video_id: idOf(track), set_video_id: track.setVideoId || undefined });

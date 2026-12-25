@@ -17,7 +17,7 @@
   let adding = $state(false);
   // Edit mode (your own playlists, while paired): drag the handle to reorder,
   // tap minus to remove.
-  const editable = $derived(!!pl?.owned && !offline && !!S.token);
+  const editable = $derived(!!pl?.owned && !offline && (!!S.token || !!pl?.local || String(pl?.id || '').startsWith('local-')));
   let editing = $state(false);
   $effect(() => { if (!editable) editing = false; });
   const keyOf = (t) => String(t.setVideoId || t.videoId || t.id);
