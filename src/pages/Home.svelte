@@ -170,6 +170,21 @@
     }
     if (list.length < 6) {
       try {
+        // Artists ranked by real listening (replays, completions, likes), not
+        // by whichever upload happened to play last.
+        const res = await api.discoverArtists();
+        const seen = new Set(list.map((a) => (a.name || '').toLowerCase()));
+        for (const artist of res?.artists || []) {
+          const name = (artist?.name || '').trim();
+          if (!name || seen.has(name.toLowerCase())) continue;
+          seen.add(name.toLowerCase());
+          list.push({ id: artist.id || null, name, thumbnail: artist.thumbnail || null });
+          if (list.length >= 14) break;
+        }
+      } catch { /* fall back to recent plays below */ }
+    }
+    if (list.length < 6) {
+      try {
         const res = await api.recentHistory();
         const seen = new Set(list.map((a) => (a.name || '').toLowerCase()));
         for (const t of uniqueTracks(res?.tracks)) {

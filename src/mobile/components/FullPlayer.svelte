@@ -7,6 +7,7 @@
   import LyricNudge from '../../components/LyricNudge.svelte';
   import { nudgeFor } from '../../lib/stores/lyricsync.svelte.js';
   import Scrubber from './Scrubber.svelte';
+  import StageVideo from './StageVideo.svelte';
   import { art } from '../../lib/format.js';
   import {
     S, nowTrack, isPlaying, standalone, togglePlayback, transportStep, toggleShuffle, toggleRepeat, closePlayer,
@@ -33,23 +34,20 @@
   const nudgedSeek = (seconds) => seekLyric(Math.max(0, seconds + nudgeFor(lyricId)));
   const hint = $derived(lyr?.data && (lyr.data.mode === 'word' || lyr.data.mode === 'line') && lyr.data.precise === false ? 'Estimated timing' : '');
   const volume = $derived(S.local ? S.localVolume : (S.rs.volume ?? 1));
+  const fallbackImage = $derived(track.thumbnail ? `url("${art(track.thumbnail, 1080)}")` : 'none');
   let drag = $state(0);
-  let stage = $state();
+  let stageReady = $state(false);
 
-  // The backdrop loop (a clip of the song's own video) plays only while the
-  // player is open; it stays on, dimmer and softer, behind the lyrics.
-  $effect(() => {
-    if (!stage) return;
-    if (S.stageUrl && S.playerOpen) stage.play().catch(() => {});
-    else { try { stage.pause(); } catch { /* ignore */ } }
-  });
-
+  // The backdrop clips (4K clips of the song and other versions of it) play
+  // while the player is open; they stay on, dimmer and softer, behind the
+  // lyrics. Without a clip, the moving cover art is the background instead.
   function search() { closePlayer(); showScreen('search'); }
 </script>
 
 <section class="player" class:open={S.playerOpen} aria-hidden={!S.playerOpen} aria-label="Now playing" style:--drag="{Math.max(0, drag)}px">
-  <video id="stage" class="stage" class:on={!!S.stageUrl} class:dim={S.lyricsView} src={S.stageUrl || undefined} muted loop playsinline preload="none" bind:this={stage}></video>
-  <div class="tint" class:on={!!S.stageUrl}></div>
+  <div class="fallback" class:on={!S.stageUrl || !stageReady} style="background-image: {fallbackImage}"></div>
+  <StageVideo variant="player" playing={S.playerOpen && playing} dim={S.lyricsView} onready={(value) => { stageReady = value; }} />
+  <div class="tint" class:on={!!S.stageUrl && stageReady}></div>
   <div class="veil"></div>
 
   <div class="grab" use:swipe={{ onmove: (dy) => { drag = dy; }, onend: (dy, v) => { drag = 0; if (dy > 110 || v > 0.6) closePlayer(); } }}>
@@ -134,9 +132,12 @@
       radial-gradient(120% 70% at 30% 105%, rgb(var(--wash-3) / 1) 0%, transparent 70%);
     opacity: var(--wash-opacity); transition: opacity var(--t-wash) var(--ease-out);
   }
-  .stage { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 900ms var(--ease-out); }
-  .stage.on { opacity: 0.7; }
-  .stage.on.dim { opacity: 0.4; filter: blur(6px); }
+  .fallback { position: absolute; inset: -8%; z-index: 0; pointer-events: none; background-position: center; background-size: cover; opacity: 0; filter: blur(30px) saturate(1.25) brightness(0.55); transition: opacity 900ms var(--ease-out); animation: stage-pan 24s ease-in-out infinite alternate; }
+  .fallback.on { opacity: 0.75; }
+  @keyframes stage-pan {
+    from { transform: scale(1.04) translate3d(0, 0, 0); }
+    to { transform: scale(1.14) translate3d(-2%, -1.5%, 0); }
+  }
   /* Album tint over the video: the clip keeps its light and shade, the cover sets the hue. */
   .tint {
     position: absolute; inset: 0; z-index: 0; pointer-events: none; opacity: 0;
@@ -149,7 +150,7 @@
   }
   .tint.on { opacity: 0.4; }
   .veil { position: absolute; inset: 0; z-index: 0; background: linear-gradient(rgb(5 5 6 / 0.15), rgb(5 5 6 / 0) 30%, rgb(5 5 6 / 0.55) 75%, rgb(5 5 6 / 0.85)); pointer-events: none; }
-  .player > :not(.stage):not(.veil):not(.tint) { position: relative; z-index: 1; }
+  .player > :not(.stage-bg):not(.veil):not(.tint):not(.fallback) { position: relative; z-index: 1; }
 
   .grab { flex: 1; min-height: 0; display: flex; flex-direction: column; touch-action: pan-x; }
   .top { display: flex; align-items: center; justify-content: space-between; padding: calc(var(--safe-top) + 4px) var(--m-pad) 6px; }

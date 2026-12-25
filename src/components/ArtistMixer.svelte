@@ -11,6 +11,7 @@
   import { toast } from '../lib/stores/ui.svelte.js';
   import { playMixCard } from '../lib/playMix.js';
   import { blendCard, rememberBlend } from '../lib/stores/blends.svelte.js';
+  import { artistKey } from '../lib/mixes.js';
 
   let { seeds = [] } = $props();
 
@@ -23,7 +24,7 @@
   let busy = $state(false);
   let loaded = false;
 
-  const keyOf = (a) => (a.name || '').trim().toLowerCase();
+  const keyOf = artistKey;
   const isPicked = (a) => picked.some((p) => keyOf(p) === keyOf(a));
 
   // Suggestions: the backend's artist list, topped up from favourites and Home's top artists.
@@ -41,9 +42,11 @@
     const add = [];
     for (const a of list) {
       const name = (a?.name || a?.title || '').trim();
-      if (!name || seen.has(name.toLowerCase())) continue;
-      seen.add(name.toLowerCase());
-      add.push({ id: a.id || null, name, thumbnail: a.thumbnail || null });
+      const item = { id: a?.id || null, name, thumbnail: a?.thumbnail || null };
+      const key = keyOf(item);
+      if (!name || seen.has(key)) continue;
+      seen.add(key);
+      add.push(item);
     }
     if (add.length) suggested = [...suggested, ...add].slice(0, 30);
   }
@@ -80,6 +83,10 @@
     query = ''; results = [];
   }
 
+  function clear() {
+    picked = [];
+  }
+
   function onKey(e) {
     if (e.key === 'Enter' && results[0]) { e.preventDefault(); addResult(results[0]); }
     else if (e.key === 'Enter' && query.trim().length >= 2) {
@@ -103,9 +110,12 @@
       <h2 id="mixer-title" class="display">Combine artists</h2>
       <p>Pick 2 to {MAX} artists and Riddim mixes their songs into one queue.</p>
     </div>
-    <button class="btn-pill btn-accent" disabled={picked.length < 2 || busy} onclick={create}>
-      {#if busy}<span class="spin"></span>Mixing…{:else}<Icon name="shuffle" size={18} />Create mix{/if}
-    </button>
+    <div class="actions">
+      {#if picked.length}<button class="btn-pill" onclick={clear} disabled={busy}>Clear</button>{/if}
+      <button class="btn-pill btn-accent" disabled={picked.length < 2 || busy} onclick={create}>
+        {#if busy}<span class="spin"></span>Mixing…{:else}<Icon name="shuffle" size={18} />Create mix{/if}
+      </button>
+    </div>
   </header>
 
   <div class="picked" aria-live="polite">
@@ -125,7 +135,7 @@
       {#if query.trim().length >= 2}
         <div class="results glass" role="listbox">
           {#if searching && !results.length}<span class="hint">Searching…</span>{/if}
-          {#each results as r (r.id || r.name)}
+          {#each results as r (keyOf(r))}
             <button role="option" aria-selected={isPicked(r)} onclick={() => addResult(r)}>
               {#if r.thumbnail}<img src={art(r.thumbnail, 96)} alt="" />{:else}<span class="ini">{r.name[0]}</span>{/if}
               <span class="ellipsis">{r.name}</span>
@@ -143,9 +153,9 @@
 
   {#if suggested.length}
     <div class="suggest">
-      {#each suggested as a (keyOf(a))}
-        {#if !isPicked(a)}
-          <button class="pick" onclick={() => toggle(a)}>
+                {#each suggested as a (keyOf(a))}
+            {#if !isPicked(a)}
+              <button class="pick" onclick={() => toggle(a)} title="Add {a.name}">
             {#if a.thumbnail}<img src={art(a.thumbnail, 96)} alt="" loading="lazy" />{:else}<span class="ini">{a.name[0]}</span>{/if}
             <span class="ellipsis">{a.name}</span><Icon name="plus" size={14} />
           </button>
@@ -160,6 +170,7 @@
   header { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); flex-wrap: wrap; }
   h2 { margin: 0; font-size: 21px; font-weight: 650; letter-spacing: -0.02em; }
   header p { margin: 4px 0 0; color: var(--text-2); font-size: 14px; }
+  header .actions { display: flex; align-items: center; gap: var(--s2); }
   header .btn-pill:disabled { opacity: 0.45; pointer-events: none; }
   .picked, .suggest { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
   .suggest { max-height: 92px; overflow: hidden; mask-image: linear-gradient(#000 70%, transparent); }

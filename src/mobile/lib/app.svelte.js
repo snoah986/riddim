@@ -65,6 +65,7 @@ export const S = $state({
   lyrics: { for: null, status: 'idle', data: null },
   installable: false,
   stageUrl: '',
+  stageClip: 0,
   queueAdded: [],           // ids added to the computer's queue from a row
 });
 
@@ -634,14 +635,10 @@ export function showScreen(name) {
 export function openPlayer() {
   S.playerOpen = true;
   render();
-  const stage = document.getElementById('stage');
-  if (stage && stage.src) stage.play().catch(() => {});
 }
 export function closePlayer() {
   if (!S.playerOpen) return;
   S.playerOpen = false;
-  const stage = document.getElementById('stage');
-  if (stage) { try { stage.pause(); } catch { /* ignore */ } }
 }
 export function openDrawer(type) {
   S.drawer = S.drawer === type ? null : type;
@@ -684,19 +681,66 @@ export function toggleLyrics() {
   if (S.lyricsView) { const track = nowTrack(); if (S.lyrics.for !== trackIdOf(track)) loadLyrics(track); }
 }
 
-// --- backdrop loop on the Now screen ------------------------------------------------
-let stageFor = '', stageBlobUrl = null, stageBusy = false, stageRetryAt = 0;
-function playStage(blob) {
-  if (!blob) return;
-  if (stageBlobUrl) URL.revokeObjectURL(stageBlobUrl);
-  stageBlobUrl = URL.createObjectURL(blob);
-  S.stageUrl = stageBlobUrl;
+// --- backdrop clips for every song --------------------------------------------------
+// The desktop cuts short 4K loops from the song's music video. The phone cycles
+// through the current video plus other versions found by search, crossfading
+// between them for as long as the song plays. Multiple clips are fetched only
+// on Wi-Fi; elsewhere the saved/current clip plays alone. When no clip is ready
+// (standalone, offline, or the desktop is still cutting), the cover wash moves.
+const STAGE_MAX_BYTES = 80 * 1024 * 1024;
+const STAGE_KEEP = 3;
+const STAGE_CLIP = 14;
+const STAGE_CLIPS_MAX = 4;
+let stageFor = '', stageRetryAt = 0, stageJob = 0, stageSeen = new Set();
+let stageQueue = [], stageCursor = 0, stageUrls = [];
+function wifiReady() {
+  if (typeof navigator === 'undefined' || !navigator.onLine) return false;
+  const c = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+  if (!c) return true; // iPhone and some browsers cannot tell the network type
+  if (c.saveData) return false;
+  if (c.type) return c.type === 'wifi' || c.type === 'ethernet';
+  return true;
+}
+function resetStage() {
+  const old = stageUrls;
+  stageQueue = []; stageCursor = 0; stageUrls = [];
+  S.stageUrl = '';
+  S.stageClip = 0;
+  // The video elements may still be fading out the old clip.
+  if (old.length) setTimeout(() => old.forEach((url) => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }), 6000);
+}
+function addStageClip(job, blob, clip) {
+  if (job !== stageJob || !blob) return;
+  const url = URL.createObjectURL(blob);
+  stageUrls.push(url);
+  const length = Number(clip) || STAGE_CLIP;
+  const wasEmpty = !S.stageUrl;
+  stageQueue.push({ url, clip: length });
+  if (wasEmpty) {
+    stageCursor = stageQueue.length - 1;
+    S.stageClip = length;
+    S.stageUrl = url;
+  }
+}
+/** Switch to the next clip for this song. Returns false when only one clip is ready. */
+export function advanceStage(fromUrl) {
+  if (!fromUrl || S.stageUrl !== fromUrl || stageQueue.length < 2) return false;
+  let next = stageCursor;
+  for (let tries = 0; tries < stageQueue.length; tries += 1) {
+    next = (next + 1) % stageQueue.length;
+    if (stageQueue[next].url !== fromUrl) break;
+  }
+  if (!stageQueue[next] || stageQueue[next].url === fromUrl) return false;
+  stageCursor = next;
+  S.stageClip = stageQueue[next].clip;
+  S.stageUrl = stageQueue[next].url;
+  return true;
 }
 async function trimLoops(keepId) {
   try {
     const entries = await idbAll('cache');
-    const loops = entries.filter((entry) => String(entry.id).startsWith('loop:')).sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
-    for (const entry of loops.slice(5)) if (entry.id !== 'loop:' + keepId) await idbDel('cache', entry.id);
+    const loops = entries.filter((entry) => /^loop(?:4k)?:/.test(String(entry.id))).sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+    for (const entry of loops.slice(STAGE_KEEP)) if (entry.id !== 'loop4k:' + keepId) await idbDel('cache', entry.id);
   } catch { /* storage is optional */ }
 }
 export const artOverrides = new Map();
@@ -706,31 +750,104 @@ async function cacheArt(track) {
   const dataUrl = await fetchCover(id, track.thumbnail);
   if (dataUrl) artOverrides.set(id, dataUrl);
 }
+async function waitForStageLoop(job, videoId, title, artist) {
+  const query = 'trackId=' + encodeURIComponent(videoId)
+    + '&quality=max'
+    + '&title=' + encodeURIComponent(title || '')
+    + '&artistName=' + encodeURIComponent(artist || '');
+  const gaps = [0, 2500, 3500, 5000, 6500, 8000, 10000, 12000, 15000, 18000, 20000, 25000, 30000];
+  let gapIndex = 0;
+  const startedAt = Date.now();
+  while (job === stageJob && Date.now() - startedAt < 5 * 60 * 1000) {
+    if (gapIndex) await sleep(gaps[Math.min(gapIndex, gaps.length - 1)]);
+    if (job !== stageJob) return null;
+    let data = null;
+    try {
+      data = await request('/api/media/backdrop?' + query, { timeout: 15000, retry: false });
+    } catch (error) {
+      if (error && (error.status === 404 || error.status === 400)) return null;
+      gapIndex = 1;
+      continue;
+    }
+    if (job !== stageJob) return null;
+    if (!data) { gapIndex = 1; continue; }
+    if (data.loopUrl) {
+      const url = /^https?:/i.test(data.loopUrl) ? data.loopUrl : base + data.loopUrl;
+      try {
+        const response = await fetch(url, withToken());
+        if (!response.ok) return null;
+        const blob = await response.blob();
+        if (job !== stageJob) return null;
+        if (!blob.size || blob.size > STAGE_MAX_BYTES) return null;
+        return { blob, clip: Number(data.clipSeconds) || STAGE_CLIP };
+      } catch { gapIndex = 1; continue; }
+    }
+    if (data.status === 'failed') return null;
+    // A job waiting for a cutting slot is asked again soon; working jobs wait longer.
+    gapIndex = data.status === 'waiting' ? 3 : Math.min(gapIndex + 1, gaps.length - 1);
+  }
+  return null;
+}
+function startStageCandidate(job, candidate) {
+  if (job !== stageJob) return;
+  const videoId = candidate && candidate.videoId;
+  if (!videoId || stageSeen.has(videoId) || stageSeen.size >= STAGE_CLIPS_MAX) return;
+  stageSeen.add(videoId);
+  (async () => {
+    let blob = await cacheGet('loop4k:' + videoId).catch(() => null);
+    if (job !== stageJob) return;
+    let clip = STAGE_CLIP;
+    if (!(blob instanceof Blob)) {
+      // The published standalone page has no clip cutter. Its cover wash moves.
+      if (useCloud()) return;
+      const found = await waitForStageLoop(job, videoId, candidate.title, candidate.artist);
+      if (!found || job !== stageJob) return;
+      blob = found.blob; clip = found.clip;
+      await cachePut('loop4k:' + videoId, blob).catch(() => {});
+      trimLoops(videoId);
+    }
+    if (job !== stageJob) return;
+    addStageClip(job, blob, clip);
+  })().catch(() => {});
+}
+async function discoverStageClips(job, track) {
+  if (!track.title || useCloud()) return;
+  let found = [];
+  try {
+    found = await searchSongs(`${track.artist || ''} ${track.title || ''}`.trim(), 'youtube');
+  } catch { found = []; }
+  if (job !== stageJob) return;
+  const allWords = String(track.title || '').toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length >= 3);
+  const generic = new Set(['official', 'video', 'videos', 'lyrics', 'lyric', 'audio', 'music', 'live', 'remaster', 'remastered', 'version', 'topic', 'full', '4k']);
+  const specific = allWords.filter((word) => !generic.has(word));
+  const words = specific.length ? specific : allWords;
+  for (const item of (Array.isArray(found) ? found : [])) {
+    if (job !== stageJob || stageSeen.size >= STAGE_CLIPS_MAX) break;
+    const videoId = String((item && (item.videoId || item.id)) || '');
+    if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) continue;
+    const title = String(item.title || '');
+    if (words.length) {
+      const low = title.toLowerCase();
+      if (!words.some((word) => low.includes(word))) continue;
+    }
+    startStageCandidate(job, { videoId, title, artist: String(item.artist || track.artist || '') });
+  }
+}
 async function loadStage(track) {
   cacheArt(track);
   const id = track && (track.videoId || track.id);
-  if (!id) { S.stageUrl = ''; return; }
+  if (!id) { stageJob += 1; resetStage(); return; }
   if (stageFor === id && Date.now() < stageRetryAt) return;
   stageFor = id;
   stageRetryAt = Date.now() + 120000;
-  const saved = await cacheGet('loop:' + id).catch(() => null);
-  if (saved instanceof Blob) { playStage(saved); return; }
-  S.stageUrl = '';
-  if (!navigator.onLine || (navigator.connection && navigator.connection.saveData) || stageBusy) return;
-  stageBusy = true;
-  try {
-    const data = await request('/api/media/backdrop?trackId=' + encodeURIComponent(id));
-    if (!data || !data.loopUrl || stageFor !== id) return;
-    const url = /^https?:/i.test(data.loopUrl) ? data.loopUrl : base + data.loopUrl;
-    const response = await fetch(url, withToken());
-    if (!response.ok) return;
-    const blob = await response.blob();
-    if (!blob.size || blob.size > 24000000) return;
-    await cachePut('loop:' + id, blob).catch(() => {});
-    trimLoops(id);
-    if (stageFor === id) playStage(blob);
-  } catch { /* the loop is optional */ }
-  finally { stageBusy = false; }
+  const job = ++stageJob;
+  stageSeen = new Set();
+  resetStage();
+  const known = trackSources.get(String(id));
+  const isYouTube = /^[A-Za-z0-9_-]{11}$/.test(String(id))
+    && known?.source !== 'soundcloud' && track.source !== 'soundcloud';
+  if (isYouTube) startStageCandidate(job, { videoId: String(id), title: track.title || '', artist: track.artist || '' });
+  if (wifiReady()) discoverStageClips(job, track);
 }
 
 // --- sources ---------------------------------------------------------------------------
@@ -901,6 +1018,16 @@ export function playList(tracks, index = 0) {
 let localUrl = null;
 let activeDeck = 'a', fading = false, fadeTimer = null, pendingLocalPlay = false;
 export const localAudio = () => document.getElementById(activeDeck === 'a' ? 'local-audio' : 'fade-audio');
+const otherDeck = () => document.getElementById(activeDeck === 'a' ? 'fade-audio' : 'local-audio');
+// A pause this app asked for must not look like a phone call interruption.
+const expectedPauses = new WeakSet();
+let startingDeck = false, interrupted = false, playRequest = 0;
+function quietPause(deck) {
+  if (!deck) return;
+  expectedPauses.add(deck);
+  try { deck.pause(); } catch { /* ignore */ }
+  setTimeout(() => expectedPauses.delete(deck), 150);
+}
 function describeDeck(deck) {
   if (!deck) return 'deck=-';
   let ahead = 0;
@@ -916,6 +1043,24 @@ function crossfadeSeconds() {
   return Number.isFinite(saved) && saved > 0 ? Math.min(12, saved) : 4;
 }
 let fadeFinish = null, localSkips = 0, wantPlay = false, fadeDue = 0;
+// YouTube's bot check is per network address and can clear on the next request,
+// so a cloud song that fails is tried again before it is skipped.
+let cloudRetries = 0, cloudRetryKey = '', cloudRetryTimer = null;
+function clearCloudRetry() {
+  if (cloudRetryTimer) { clearTimeout(cloudRetryTimer); cloudRetryTimer = null; }
+}
+// Stop playback because the listener asked, not because the system did.
+function pauseLocalPlayback() {
+  wantPlay = false; interrupted = false; pendingLocalPlay = false;
+  clearCloudRetry();
+  cancelCrossfade();
+  quietPause(localAudio());
+  quietPause(otherDeck());
+  try { navigator.mediaSession.playbackState = 'paused'; } catch { /* ignore */ }
+  renderLocalTransport();
+  render();
+  syncMediaPosition();
+}
 // One quiet file unlocks both decks. A deck that never played from a tap can
 // be refused when the app is in the background.
 const SILENT_AUDIO = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQAAAAA=';
@@ -927,7 +1072,7 @@ function unlockDecks() {
     const deck = document.getElementById(deckId);
     if (!deck || deck.getAttribute('src')) return;
     deck.src = SILENT_AUDIO;
-    deck.play().then(() => { if (!S.local) deck.pause(); }).catch(() => { /* needs a tap */ });
+    deck.play().then(() => { if (!S.local) quietPause(deck); }).catch(() => { /* needs a tap */ });
   });
 }
 
@@ -937,7 +1082,7 @@ function cancelCrossfade() {
   fadeFinish = null;
   if (fadeTimer) { clearInterval(fadeTimer); fadeTimer = null; }
   const incoming = document.getElementById(activeDeck === 'a' ? 'fade-audio' : 'local-audio');
-  if (incoming) { try { incoming.pause(); incoming.removeAttribute('src'); incoming.dataset.vid = ''; incoming.volume = 1; incoming.muted = false; incoming.playbackRate = 1; } catch { /* ignore */ } }
+  if (incoming) { try { quietPause(incoming); incoming.removeAttribute('src'); incoming.dataset.vid = ''; incoming.volume = 1; incoming.muted = false; incoming.playbackRate = 1; } catch { /* ignore */ } }
   const current = localAudio();
   if (current) { current.volume = 1; current.muted = false; }
 }
@@ -1003,7 +1148,7 @@ function handover(current, incoming, next, id, url, revoke) {
     fading = false; fadeFinish = null;
     if (fadeTimer) { clearInterval(fadeTimer); fadeTimer = null; }
     // Its song is now the live one; keep playing from the same spot.
-    try { current.pause(); current.currentTime = 0; current.volume = 1; current.muted = false; current.playbackRate = 1; current.removeAttribute('src'); } catch { /* ignore */ }
+    try { quietPause(current); current.currentTime = 0; current.volume = 1; current.muted = false; current.playbackRate = 1; current.removeAttribute('src'); } catch { /* ignore */ }
     activeDeck = activeDeck === 'a' ? 'b' : 'a';
     if (localUrl && localUrl !== url) URL.revokeObjectURL(localUrl);
     localUrl = revoke ? url : null;
@@ -1218,7 +1363,7 @@ function retryLocalPlay() {
   let tries = 0;
   const again = () => {
     const deck = localAudio();
-    if (!wantPlay || !S.local || !deck || !deck.paused || deck.ended) return;
+    if (!wantPlay || interrupted || !S.local || !deck || !deck.paused || deck.ended) return;
     if (tries++ > 5) return;
     deck.play().then(() => { pendingLocalPlay = false; preloadNext(); }).catch(() => setTimeout(again, 700 * tries));
   };
@@ -1248,6 +1393,13 @@ export async function playOnPhone(item, list, index, opts = {}) {
   S.localQueue = queue;
   S.localIndex = Math.max(0, Math.min(Number(index) || 0, queue.length - 1));
   S.local = { ...queue[S.localIndex] };
+  const retryKey = String(id);
+  if (cloudRetryKey !== retryKey) {
+    cloudRetryKey = retryKey; cloudRetries = 0;
+  }
+  clearCloudRetry();
+  interrupted = false;
+  const requestId = ++playRequest;
   // A lone song keeps going as a radio station of similar songs.
   if (!opts.fromQueue) {
     const lone = queue.length === 1 && canRadio(queue[0]);
@@ -1255,29 +1407,54 @@ export async function playOnPhone(item, list, index, opts = {}) {
   }
   if (station) noteStart(station, S.local);
   warmOnDesktop(queue.slice(S.localIndex + 1, S.localIndex + 3));
+  // A newer tap replaces this request while its source is still loading.
   const stored = await idbGet('tracks', id).catch(() => null);
+  if (requestId !== playRequest) return;
   if (stored && stored.blob) {
     localUrl = URL.createObjectURL(stored.blob);
     S.local = { ...S.local, title: stored.title || S.local.title, artist: stored.artist || S.local.artist, thumbnail: stored.art || stored.thumbnail || S.local.thumbnail };
+    startingDeck = true;
     audio.src = localUrl;
   } else {
     const source = await audioSource(id);
+    if (requestId !== playRequest) return;
     if (!source) {
       S.local = null; S.localQueue = [];
       showToast('This song is not saved on this phone');
       render();
       return;
     }
+    startingDeck = true;
     audio.src = source;
   }
   audio.volume = 1; S.localVolume = 1;
+  // A call that arrived while the source was being chosen must not start now.
+  if (interrupted) {
+    startingDeck = false; wantPlay = false;
+    renderLocalTransport();
+    render();
+    return;
+  }
   wantPlay = true;
   renderLocalTransport();
   render();
   // The lock screen is optional; it must never stop the song from starting.
   try { updateMediaSession(S.local, audio); initMediaSession(); } catch { /* media keys off */ }
-  try { await audio.play(); pendingLocalPlay = false; preloadNext(); }
-  catch { pendingLocalPlay = true; showToast('Tap play to start the sound'); retryLocalPlay(); }
+  try {
+    await audio.play();
+    if (requestId !== playRequest) return;
+    startingDeck = false;
+    if (interrupted) return;
+    pendingLocalPlay = false;
+    preloadNext();
+  } catch (error) {
+    if (requestId !== playRequest) return;
+    startingDeck = false;
+    if (interrupted) return;
+    // A failed audio request is handled by the deck's error listener; only a
+    // blocked autoplay needs a tap from the listener.
+    if (error && error.name === 'NotAllowedError') { pendingLocalPlay = true; showToast('Tap play to start the sound'); retryLocalPlay(); }
+  }
   syncMirror();
   radioTopUp();
   if (S.dj) analyseLocal(S.local);
@@ -1303,10 +1480,11 @@ function playLocalStep(step, byUser = false) {
 // The end of the list pauses on the last song instead of stopping, so the
 // lock screen and notification card stay until the app is swiped away.
 function finishLocalQueue() {
-  wantPlay = false;
+  wantPlay = false; interrupted = false; pendingLocalPlay = false;
+  clearCloudRetry();
   cancelCrossfade();
   const audio = localAudio();
-  try { audio.pause(); audio.currentTime = 0; } catch { /* ignore */ }
+  try { quietPause(audio); audio.currentTime = 0; } catch { /* ignore */ }
   try { navigator.mediaSession.playbackState = 'paused'; } catch { /* ignore */ }
   syncMediaPosition(audio);
   renderLocalTransport();
@@ -1329,12 +1507,26 @@ export function toggleRepeat() {
   S.rs.repeat = S.rs.repeat === 'off' || !S.rs.repeat ? 'all' : S.rs.repeat === 'all' ? 'one' : 'off';
   if (!S.local) send('toggle_repeat');
 }
+// An explicit play (tap or lock screen) starts the song again, even if a call
+// interrupted it while loading and left the deck in an error state.
+function resumeLocalPlayback() {
+  const audio = localAudio();
+  wantPlay = true; interrupted = false; pendingLocalPlay = false;
+  if (!audio) return;
+  if (audio.error || !audio.getAttribute('src')) {
+    if (S.local) playOnPhone(S.local, S.localQueue, S.localIndex, { fromQueue: true });
+    return;
+  }
+  if (!audio.paused) return;
+  audio.play().then(() => { pendingLocalPlay = false; preloadNext(); })
+    .catch(() => { pendingLocalPlay = true; showToast('Tap play to start the sound'); retryLocalPlay(); });
+}
 export function togglePlayback() {
   if (S.local) {
-    if (fading) { cancelCrossfade(); localAudio().pause(); setTimeout(renderLocalTransport, 60); return; }
+    if (fading) { pauseLocalPlayback(); return; }
     const audio = localAudio();
-    if (audio.paused) { wantPlay = true; audio.play().then(() => { pendingLocalPlay = false; preloadNext(); }).catch(() => { pendingLocalPlay = true; showToast('Tap play to start the sound'); }); }
-    else { wantPlay = false; audio.pause(); }
+    if (audio.paused) resumeLocalPlayback();
+    else pauseLocalPlayback();
     setTimeout(renderLocalTransport, 60);
     return;
   }
@@ -1349,12 +1541,11 @@ export function transportStep(step) {
   send(step > 0 ? 'next' : 'previous');
 }
 export function stopLocalPlayback() {
-  wantPlay = false;
+  wantPlay = false; interrupted = false; pendingLocalPlay = false; startingDeck = false;
+  clearCloudRetry();
   cancelCrossfade();
-  const audio = localAudio();
-  audio.pause();
-  const other = document.getElementById(activeDeck === 'a' ? 'fade-audio' : 'local-audio');
-  if (other) { try { other.pause(); } catch { /* ignore */ } }
+  quietPause(localAudio());
+  quietPause(otherDeck());
   clearMediaSession();
   if (localUrl) { URL.revokeObjectURL(localUrl); localUrl = null; }
   S.local = null; S.localQueue = []; S.localIndex = 0; S.localPaused = true;
@@ -1581,7 +1772,10 @@ function initMediaSession() {
   const onDesktop = () => !S.local;
   const handlers = {
     play: () => {
-      if (S.local) { if (audio().paused) audio().play().catch(() => {}); return; }
+      if (S.local) {
+        if (audio().paused) resumeLocalPlayback();
+        return;
+      }
       if (!onDesktop()) return;
       S.rs.is_playing = true; stateAt = performance.now();
       syncMirror(true);
@@ -1589,7 +1783,7 @@ function initMediaSession() {
       send('set_playing', true);
     },
     pause: () => {
-      if (S.local) { audio().pause(); return; }
+      if (S.local) { pauseLocalPlayback(); return; }
       if (!onDesktop()) return;
       S.rs.is_playing = false; stateAt = performance.now();
       try { navigator.mediaSession.playbackState = 'paused'; } catch { /* ignore */ }
@@ -1597,21 +1791,6 @@ function initMediaSession() {
       syncMirror(true);
     },
     stop: () => { if (S.local) stopLocalPlayback(); },
-    seekbackward: (details) => {
-      const offset = (details && details.seekOffset) || 10;
-      if (S.local) { audio().currentTime = Math.max(0, (audio().currentTime || 0) - offset); syncMediaPosition(); return; }
-      if (onDesktop()) seekDesktop(desktopClock().position - offset);
-    },
-    seekforward: (details) => {
-      const offset = (details && details.seekOffset) || 10;
-      if (S.local) {
-        const limit = Number.isFinite(audio().duration) ? audio().duration : 0;
-        audio().currentTime = Math.min(limit || Infinity, (audio().currentTime || 0) + offset);
-        syncMediaPosition();
-        return;
-      }
-      if (onDesktop()) seekDesktop(desktopClock().position + offset);
-    },
     seekto: (details) => {
       if (!details || !Number.isFinite(details.seekTime)) return;
       if (S.local) {
@@ -1644,12 +1823,14 @@ function initMediaSession() {
       if (onDesktop()) send('next');
     },
   };
-  // iOS swaps the lock screen's previous/next buttons for 10 second skips
-  // when seek handlers exist. A music app wants the track buttons; the
-  // scrubber (seekto) still moves inside the song.
-  if (IS_IOS) { handlers.seekbackward = null; handlers.seekforward = null; }
+  // The lock screen shows previous and next track buttons, not 10 second
+  // skip buttons. Clear the skip actions on every platform; the scrubber
+  // (seekto) still moves inside the song.
   for (const [action, handler] of Object.entries(handlers)) {
     try { session.setActionHandler(action, handler); } catch { /* action not supported */ }
+  }
+  for (const action of ['seekbackward', 'seekforward']) {
+    try { session.setActionHandler(action, null); } catch { /* action not supported */ }
   }
 }
 
@@ -1661,7 +1842,38 @@ function bindDecks() {
     const live = () => localAudio() === audio && !!S.local;
     audio.addEventListener('timeupdate', () => { if (fading && Date.now() >= fadeDue) endCrossfadeNow(); if (!live()) return; renderLocalTransport(); syncMediaPosition(audio); maybeCrossfade(); });
     audio.addEventListener('play', () => { syncLog(`l-play deck=${deckId} ${describeDeck(audio)}`); if (live()) { localSkips = 0; renderLocalTransport(); updateMediaSession(S.local, audio); preloadNext(); } });
-    audio.addEventListener('pause', () => { syncLog(`l-pause deck=${deckId} ${describeDeck(audio)}`); if (!live()) return; renderLocalTransport(); try { navigator.mediaSession.playbackState = 'paused'; } catch { /* ignore */ } syncMediaPosition(audio); });
+    // "play" fires as soon as play() is called, before a failed request errors;
+    // reset the retry count only when sound really starts.
+    audio.addEventListener('playing', () => {
+      if (!live() || audio.getAttribute('src') === SILENT_AUDIO) return;
+      startingDeck = false; wantPlay = true; interrupted = false;
+      cloudRetries = 0;
+      clearCloudRetry();
+      renderLocalTransport();
+    });
+    audio.addEventListener('pause', () => {
+      syncLog(`l-pause deck=${deckId} ${describeDeck(audio)}`);
+      const expected = expectedPauses.has(audio);
+      if (expected) expectedPauses.delete(audio);
+      const isLive = live();
+      if (!expected && !audio.ended && wantPlay) {
+        // The system or another app paused us (a phone call, the lock screen).
+        // This also happens while a song is still loading, before "playing".
+        // Stop both decks; the 2 s watch must not restart music in the background.
+        if (isLive || (fading && audio !== localAudio())) {
+          interrupted = true; startingDeck = false; pendingLocalPlay = false;
+          clearCloudRetry();
+          cancelCrossfade();
+          quietPause(localAudio());
+          quietPause(otherDeck());
+          syncLog(`l-interrupted deck=${deckId} ${describeDeck(audio)}`);
+        }
+      }
+      if (!isLive) return;
+      renderLocalTransport();
+      try { navigator.mediaSession.playbackState = 'paused'; } catch { /* ignore */ }
+      syncMediaPosition(audio);
+    });
     audio.addEventListener('waiting', () => { syncLog(`l-wait deck=${deckId} ${describeDeck(audio)}`); });
     audio.addEventListener('stalled', () => { syncLog(`l-stalled deck=${deckId} ${describeDeck(audio)}`); });
     audio.addEventListener('loadedmetadata', () => { if (live()) { renderLocalTransport(); updateMediaSession(S.local, audio); } });
@@ -1681,14 +1893,31 @@ function bindDecks() {
     });
     audio.addEventListener('error', () => {
       syncLog(`l-error deck=${deckId} code=${audio.error && audio.error.code} ${describeDeck(audio)}`);
+      startingDeck = false;
       if (audio.getAttribute('src') === SILENT_AUDIO || !live()) return;
+      // A call stopped this song; do not retry or skip to another in the background.
+      if (interrupted) return;
+      const current = String(audio.currentSrc || audio.getAttribute('src') || '');
+      if (/\/api\/yt\/audio\//.test(current) && cloudRetries < 4) {
+        cloudRetries += 1;
+        const key = cloudRetryKey;
+        syncLog(`l-retry n=${cloudRetries} ${describeDeck(audio)}`);
+        if (cloudRetryTimer) clearTimeout(cloudRetryTimer);
+        cloudRetryTimer = setTimeout(() => {
+          cloudRetryTimer = null;
+          if (!S.local || !wantPlay || interrupted || cloudRetryKey !== key) return;
+          try { audio.removeAttribute('src'); audio.load(); } catch { /* ignore */ }
+          playOnPhone(S.local, S.localQueue, S.localIndex, { fromQueue: true });
+        }, [600, 1200, 2200, 3500][cloudRetries - 1] || 3500);
+        return;
+      }
       localSkips += 1;
       if (localSkips > 3) { localSkips = 0; showToast('Songs could not play. Check the connection.'); return; }
       // A cloud song that YouTube refused is not a connection problem.
       const refused = /\/api\/yt\/audio\//.test(audio.currentSrc || '');
       showToast(refused ? 'Not available — try another version' : 'Skipping a song that could not play');
       if (S.localQueue.length <= 1) { stopLocalPlayback(); return; }
-      setTimeout(() => { if (!fading) playLocalStep(1); }, 700);
+      setTimeout(() => { if (!fading && wantPlay && !interrupted) playLocalStep(1); }, 700);
     });
   });
   const mirrorElement = document.getElementById('mirror-audio');
@@ -1726,7 +1955,7 @@ export function start() {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     // A song blocked before this tap starts on the next tap anywhere.
     if (pendingLocalPlay && S.local) {
-      pendingLocalPlay = false;
+      pendingLocalPlay = false; wantPlay = true; interrupted = false;
       localAudio().play().then(() => { pendingLocalPlay = false; }).catch(() => { pendingLocalPlay = true; });
     }
   }, { passive: true });
@@ -1739,8 +1968,6 @@ export function start() {
   // keep-alive on every touch until it runs.
   ['pointerdown', 'touchstart'].forEach((eventName) => document.addEventListener(eventName, () => {
     if (!mirrorOn && !S.local) { mirrorTryAt = 0; syncMirror(true); }
-    const stage = document.getElementById('stage');
-    if (stage && stage.src && stage.paused && S.playerOpen) stage.play().catch(() => {});
   }, { passive: true }));
 
   // A phone in the background slows timers down. This watch keeps the list going.
@@ -1756,7 +1983,7 @@ export function start() {
       localStalls = 0;
     }
     if (fading) { if (Date.now() >= fadeDue) endCrossfadeNow(); return; }
-    if (!wantPlay) return;
+    if (!wantPlay || interrupted) return;
     const deck = localAudio();
     if (!deck || !deck.paused || deck.ended) return;
     deck.play().catch(() => { /* the phone wants a tap */ });

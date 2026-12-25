@@ -11,7 +11,7 @@
   import ArtistMixer from '../components/ArtistMixer.svelte';
   import { F, resetFeed, loadMoreFeed, retryFeed, playMix, playTracks, forgetBlend, jumpBackIn } from '../lib/feed.svelte.js';
   import { greeting } from '../../lib/format.js';
-  import { S, request, showScreen, openPairing, playList, playSavedTrack, cacheGet, cachePut, idbAll } from '../lib/app.svelte.js';
+  import { S, request, showScreen, openPairing, playList, playSavedTrack, cacheGet, cachePut, idbAll, useCloud } from '../lib/app.svelte.js';
   import { openPlaylist } from '../lib/library.svelte.js';
   import { runSearch } from '../lib/search.svelte.js';
 
@@ -28,9 +28,11 @@
   let feedFor;
   $effect(() => {
     const token = S.token;
+    const registry = S.registry;
     untrack(() => {
       load();
-      if (feedFor !== token) { feedFor = token; resetFeed(); if (atBottom) more(); }
+      const key = `${token || ''}|${registry ? 1 : 0}`;
+      if (feedFor !== key) { feedFor = key; resetFeed(); if (atBottom) more(); }
     });
   });
 
@@ -65,6 +67,7 @@
     if (Array.isArray(cached)) items = cached;
     saved = (await idbAll('tracks').catch(() => [])).slice(-6).reverse().map(({ blob, ...rest }) => rest);
     if (S.token) jumpBackIn().then((value) => { jump = value; }).catch(() => {});
+    if (useCloud()) return;
     try {
       const data = await request('/api/playlists');
       const list = Array.isArray(data) ? data : (data.playlists || []);
@@ -164,7 +167,7 @@
       <div class="loading"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
     {:else if F.failed}
       <p class="empty">Couldn’t load more.<br /><button class="pill" onclick={retryFeed}>Try again</button></p>
-    {:else if S.token && !F.hasMore && F.sections.length}
+    {:else if (S.token || S.registry) && !F.hasMore && F.sections.length}
       <p class="empty">That’s everything for now.</p>
     {/if}
   </div>

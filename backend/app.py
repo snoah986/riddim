@@ -4219,16 +4219,28 @@ def quick_picks():
     if client is None:
         return api_error(RuntimeError("ytmusicapi is not available"))
     try:
+        # The user's own best-liked tracks lead, then YouTube's quick picks fill
+        # the rest. Songs the user keeps skipping are left out.
+        local, skipped = _feed_local_favourites(6)
         shelves = client.get_home() or []
-        tracks = []
+        provider = []
         for shelf in shelves:
             title = clean(shelf.get("title"))
             for item in shelf.get("contents", []):
                 track = track_data(item)
-                if track and ("quick" in title.lower() or not tracks):
-                    tracks.append(track)
-                if len(tracks) >= 12:
+                if track and ("quick" in title.lower() or not provider):
+                    provider.append(track)
+                if len(provider) >= 12:
                     break
+            if len(provider) >= 12:
+                break
+        tracks = list(local)
+        seen = {track["videoId"] for track in tracks}
+        for track in provider:
+            if track["videoId"] in seen or track["videoId"] in skipped:
+                continue
+            seen.add(track["videoId"])
+            tracks.append(track)
             if len(tracks) >= 12:
                 break
         payload = {"title": "Quick Picks", "tracks": tracks}
@@ -4274,14 +4286,16 @@ def home_recommendations():
     client = get_yt()
     if client is None:
         return jsonify({"error": "ytmusicapi is not available", "tracks": []}), 502
-    tracks, seen = [], set()
+    tracks, seen, seen_keys = [], set(), set()
     try:
         for artist in seeds:
-            for item in _search_provider_songs(client, f"{artist} top tracks", 8):
-                track = track_data(item)
-                if track and track["videoId"] not in seen:
-                    seen.add(track["videoId"])
-                    tracks.append(track)
+            for track in _feed_search_tracks(client, f"{artist} top tracks", limit=8, artist=artist):
+                key = _feed_track_key(track)
+                if track["videoId"] in seen or key in seen_keys:
+                    continue
+                seen.add(track["videoId"])
+                seen_keys.add(key)
+                tracks.append(track)
                 if len(tracks) >= 24:
                     break
             if len(tracks) >= 50:
@@ -4300,38 +4314,16 @@ def home_shelves():
         return jsonify({"error": "page must be an integer", "shelves": []}), 400
     page = min(page, 20)
     offset = page * 4
-    with db_connection() as db:
-        rows = db.execute("""SELECT video_id, MAX(title) title, MAX(artist) artist,
-            MAX(album) album, MAX(thumbnail_url) thumbnail, COUNT(*) plays,
-            MAX(played_at_timestamp) played_at
-            FROM listens WHERE video_id != '' GROUP BY video_id
-            ORDER BY played_at DESC LIMIT 50 OFFSET ?""", (offset,)).fetchall()
-    local_tracks = []
-    for row in rows:
-        track = stat_track(row)
-        if track:
-            track["playedAt"] = row["played_at"]
-            track["plays"] = row["plays"]
-            local_tracks.append(track)
+    local_tracks = _feed_history(50, offset)
     client = get_yt()
     shelves = []
     if local_tracks:
         shelves.append({"id": f"heavy-{page}", "title": "Heavy Rotation", "items": local_tracks[:25]})
         shelves.append({"id": f"fresh-{page}", "title": "Underground & Fresh Drops", "items": local_tracks[25:50]})
     if client is not None:
-        names = []
-        with db_connection() as db:
-            names = [clean(row["artist"]) for row in db.execute("""SELECT artist, COUNT(*) plays
-                FROM listens WHERE artist != '' GROUP BY lower(artist)
-                ORDER BY plays DESC LIMIT 4 OFFSET ?""", (page * 2,)).fetchall()]
+        names = [entry["name"] for entry in _feed_artist_ranking()[page * 2:page * 2 + 4]]
         for index, name in enumerate(names[:2]):
-            tracks = []
-            seen = set()
-            for item in _search_provider_songs(client, f"{name} top tracks", 8):
-                track = track_data(item)
-                if track and track["videoId"] not in seen:
-                    seen.add(track["videoId"])
-                    tracks.append(track)
+            tracks = _feed_artist_shelf_tracks(client, name, limit=8)
             if tracks:
                 shelves.append({"id": f"artist-{page}-{index}", "title": f"Because you listen to {name}", "items": tracks})
     return jsonify({"page": page, "has_more": bool(local_tracks) or page < 2, "shelves": shelves})
@@ -4348,10 +4340,10 @@ def discover_artists():
     with db_connection() as db:
         candidates.extend({"id": row["id"], "name": row["name"], "thumbnail": row["thumbnail"]}
                           for row in db.execute("SELECT id, name, thumbnail FROM favorite_artists ORDER BY datetime(created_at) DESC LIMIT 20"))
-        rows = db.execute("""SELECT artist, MAX(thumbnail_url) thumbnail, COUNT(*) plays
-            FROM listens WHERE artist != '' GROUP BY lower(artist)
-            ORDER BY plays DESC, MAX(played_at_timestamp) DESC LIMIT 30""").fetchall()
-        candidates.extend({"id": None, "name": row["artist"], "thumbnail": row["thumbnail"]} for row in rows)
+    # Artists the user really listens to (replays, completions and likes count
+    # more than a single play; skipped artists drop out).
+    candidates.extend({"id": None, "name": entry["name"], "thumbnail": entry["thumbnail"]}
+                      for entry in _feed_artist_ranking()[:30])
     seen = set()
     artists = []
     client = get_yt()
@@ -4364,11 +4356,24 @@ def discover_artists():
         thumbnail_url = candidate.get("thumbnail")
         if client is not None and not artist_id:
             try:
-                match = (client.search(name, filter="artists", limit=1) or [None])[0] or {}
-                artist_id = clean(match.get("browseId") or match.get("id")) or None
-                thumbs = match.get("thumbnails") or []
-                if thumbs:
-                    thumbnail_url = (thumbs[-1].get("url") if isinstance(thumbs[-1], dict) else thumbs[-1]) or thumbnail_url
+                # Only accept an exact artist-name match, so the ID belongs to
+                # this artist and not a different rapper with a similar name.
+                key = _feed_name_key(name)
+                for match in client.search(name, filter="artists", limit=5) or []:
+                    if not isinstance(match, dict):
+                        continue
+                    title = (_field_text(match.get("artist")) or _field_text(match.get("title"))
+                             or _field_text(match.get("name")))
+                    if _feed_name_key(title) != key:
+                        continue
+                    found = clean(match.get("browseId") or match.get("id"))
+                    if not _valid_artist_browse_id(found):
+                        continue
+                    artist_id = found
+                    thumbs = match.get("thumbnails") or []
+                    if thumbs:
+                        thumbnail_url = (thumbs[-1].get("url") if isinstance(thumbs[-1], dict) else thumbs[-1]) or thumbnail_url
+                    break
             except Exception:
                 pass
         artists.append({"id": artist_id or name, "name": name, "thumbnail": thumbnail_url or None})
@@ -4418,7 +4423,9 @@ def artist_mix_queue():
             artist_id = clean(item.get("id") or item.get("browseId"))
         else:
             name, artist_id = clean(item), ""
-        key = re.sub(r"\s+", " ", name).casefold() or artist_id.casefold()
+        if not _valid_artist_browse_id(artist_id):
+            artist_id = ""
+        key = f"id:{artist_id.casefold()}" if artist_id else re.sub(r"\s+", " ", name).casefold()
         if key and key not in seen_specs:
             seen_specs.add(key)
             specs.append({"name": name, "id": artist_id})
@@ -4432,56 +4439,52 @@ def artist_mix_queue():
         pools = []
         artists = []
 
-        def _artist_forms_match(expected, provider):
-            """Loose artist-name match for compile filtering.
-
-            Library chips legitimately join multi-artist credits ("M Huncho,
-            D-Block Europe"), which never equals a single provider artist
-            name. Accept exact, either-direction substring, or close-fuzzy
-            matches so those credits keep contributing tracks instead of
-            emptying the pool.
-            """
-            if not expected or not provider:
-                return False
-            if expected == provider or expected in provider or provider in expected:
-                return True
-            return difflib.SequenceMatcher(None, expected, provider).ratio() >= 0.83
         for spec in specs:
             label = spec["name"] or spec["id"]
             matches = []
-            if spec["id"]:
+            catalog_id = spec["id"] or (_resolve_artist_id(client, spec["name"]) if spec["name"] else "")
+            if catalog_id:
                 try:
-                    artist_data = client.get_artist(spec["id"]) or {}
+                    artist_data = client.get_artist(catalog_id) or {}
                     matches = _as_track_list(artist_data.get("songs") or artist_data.get("topSongs"))
                     label = clean(artist_data.get("name")) or label
                 except Exception as exc:
-                    print(f"Artist catalog lookup failed for {spec['id']!r}: {exc}", flush=True)
+                    print(f"Artist catalog lookup failed for {catalog_id!r}: {exc}", flush=True)
                     matches = []
-            if not _as_track_list(matches):
+            searched = False
+            if not matches:
                 matches = client.search(f"{label} top tracks", filter="songs", limit=10) or []
-            else:
-                matches = _as_track_list(matches)
+                searched = True
+            matches = _as_track_list(matches)
+            # A thin catalogue shelf gets topped up from song search, so one
+            # short artist page cannot leave the mix with only a song or two.
+            if len(matches) < 6 and not searched:
+                try:
+                    extra = client.search(f"{label} top tracks", filter="songs", limit=10) or []
+                    matches = matches + _as_track_list(extra)
+                except Exception as exc:
+                    print(f"Artist search top-up failed for {label!r}: {exc}", flush=True)
 
-            expected_artist = re.sub(r"[^a-z0-9]+", "", label.casefold())
-            pool, pool_seen = [], set()
+            pool, pool_seen, pool_keys = [], set(), set()
             for item in matches[:10]:
-                raw_artists = item.get("artists") or item.get("artist") or item.get("author") if isinstance(item, dict) else None
+                if not isinstance(item, dict):
+                    continue
+                raw_artists = item.get("artists") or item.get("artist") or item.get("author")
                 raw_artists = raw_artists if isinstance(raw_artists, list) else [raw_artists]
-                provider_artists = []
-                for value in raw_artists:
-                    artist_name = _field_text(value) if not isinstance(value, str) else value
-                    normalized_artist = re.sub(r"[^a-z0-9]+", "", clean(artist_name).casefold())
-                    if normalized_artist:
-                        provider_artists.append(normalized_artist)
-                if expected_artist and not any(
-                    _artist_forms_match(expected_artist, normalized_artist)
-                    for normalized_artist in provider_artists
-                ):
+                credits = [clean(_field_text(value) if not isinstance(value, str) else value)
+                           for value in raw_artists]
+                credits = [credit for credit in credits if credit]
+                # Whole-credit match only: "Sus" must never collect "Suspect".
+                if label and not any(_artist_credit_match(label, credit) for credit in credits):
                     continue
                 track = track_data(item)
-                if not track or not valid_video_id(track["videoId"]) or track["videoId"] in pool_seen:
+                if not track or not valid_video_id(track["videoId"]):
+                    continue
+                key = _feed_track_key(track)
+                if track["videoId"] in pool_seen or key in pool_keys:
                     continue
                 pool_seen.add(track["videoId"])
+                pool_keys.add(key)
                 pool.append(track)
             artists.append(label)
             pools.append(pool)
@@ -4495,16 +4498,18 @@ def artist_mix_queue():
                 "tracks": [],
             }), 422
 
-        tracks, global_seen = [], set()
+        tracks, global_seen, global_keys = [], set(), set()
         index = 0
         while len(tracks) < 40 and any(index < len(pool) for pool in pools):
             for pool in pools:
                 if index >= len(pool):
                     continue
                 track = pool[index]
-                if track["videoId"] in global_seen:
+                key = _feed_track_key(track)
+                if track["videoId"] in global_seen or key in global_keys:
                     continue
                 global_seen.add(track["videoId"])
+                global_keys.add(key)
                 tracks.append({
                     "id": track["videoId"],
                     "videoId": track["videoId"],
@@ -5144,17 +5149,16 @@ def ytm_feed():
 # The Home page asks for /api/home/feed?page=N as the user scrolls. Each page
 # mixes a few kinds of section: YouTube Music home shelves (signed in), mix
 # cards (artist blends, song radios, genre mixes), "Because you listen to"
-# shelves, genre shelves and older listening history. Every page is cheap: at
-# most two provider searches, plus one shared, cached get_home().
+# shelves, genre shelves and older listening history. Each page adds one artist
+# shelf search and a cached genre shelf built from the genre's seed artists.
 HOME_FEED_PAGES = 40
 HOME_FEED_PAGE_TTL = 300
 HOME_FEED_CACHE = {}
 HOME_FEED_LOCK = threading.Lock()
 _PUBLIC_FEED_CLIENT = {"client": None}
-HOME_FEED_GENRES = list(GENRE_ARTIST_SEEDS)
-HOME_FEED_VARIANTS = (("{genre} hits", "{genre} hits"),
-                      ("new {genre} songs", "New {genre}"),
-                      ("{genre} underground", "{genre} deep cuts"))
+HOME_FEED_VARIANTS = (("top tracks", "{genre} hits"),
+                      ("new songs", "New {genre}"),
+                      ("deep cuts", "{genre} deep cuts"))
 HOME_FEED_MIX_TITLES = ("Mixes for you", "More mixes", "Blends and stations", "Mix it up")
 HOME_FEED_HISTORY_TITLES = ("Back in rotation", "Played before", "From your history", "Remember these?")
 
@@ -5179,39 +5183,397 @@ def _primary_artist(name):
     return clean(re.split(r",|&| x | feat\.? | ft\.? | featuring ", name, maxsplit=1, flags=re.I)[0]) or name
 
 
-def _feed_top_artists(limit, offset=0):
+def _feed_name_key(value):
+    return re.sub(r"[^a-z0-9]+", "", clean(value).casefold())
+
+
+ARTIST_CREDIT_SPLIT = re.compile(r",|&| x | feat\.? | ft\.? | featuring ", re.I)
+
+
+def _valid_artist_browse_id(value):
+    return bool(re.match(r"^UC[A-Za-z0-9_-]{8,}$", clean(value)))
+
+
+def _feed_artist_match(artist_text, name):
+    """True only when a credited artist on a provider track is this artist.
+
+    Each credit is compared whole, so 'Sus' does not match 'Suspect', 'Nines'
+    does not match 'Nine Vicious' and 'Autumn!' does not match 'Autumn Ash P.'.
+    """
+    artist = clean(artist_text)
+    key = _feed_name_key(name)
+    if not artist or not key:
+        return False
+    return any(_feed_name_key(credit) == key for credit in ARTIST_CREDIT_SPLIT.split(artist))
+
+
+def _artist_credit_match(expected, credited):
+    """True when a track credit is the requested artist (whole credits only).
+
+    A requested entry can join artists ("M Huncho, D-Block Europe"); each part
+    is checked on its own. No substring or fuzzy match, so lookalike names such
+    as "Sus" and "Suspect" never share a queue.
+    """
+    expected = clean(expected)
+    if not expected or not clean(credited):
+        return False
+    parts = [part for part in ARTIST_CREDIT_SPLIT.split(expected) if _feed_name_key(part)]
+    return any(_feed_artist_match(credited, part) for part in parts)
+
+
+def _resolve_artist_id(client, name):
+    """Exact artist channel ID for a name, or '' when the search is unsure."""
+    key = _feed_name_key(name)
+    if client is None or not key:
+        return ""
+    try:
+        results = client.search(clean(name), filter="artists", limit=5) or []
+    except Exception:
+        return ""
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+        title = (_field_text(item.get("artist")) or _field_text(item.get("title"))
+                 or _field_text(item.get("name")))
+        if _feed_name_key(title) != key:
+            continue
+        browse_id = clean(item.get("browseId") or item.get("id"))
+        if _valid_artist_browse_id(browse_id):
+            return browse_id
+    return ""
+
+
+def _feed_track_key(track):
+    """Same song from a different upload (album vs video) has the same key."""
+    return _feed_name_key(track.get("title")) + "|" + _feed_name_key(_primary_artist(track.get("artist")))
+
+
+# How much a track or artist counts as "really liked". A plain play is small.
+# A completed listen, a play in the last 30 days and a like add more. An early
+# skip takes points away, so skipped songs and artists drop down the feed.
+FEED_PLAY_WEIGHT = 2
+FEED_RECENT_WEIGHT = 2       # extra per play in the last 30 days
+FEED_COMPLETION_WEIGHT = 3   # per completed listen
+FEED_LIKE_BONUS = 6          # per locally liked song or favourited artist
+FEED_SKIP_PENALTY = 4        # per early skip
+FEED_RECENT_DAYS = 30
+
+
+def _feed_recent_cutoff():
+    return (datetime.now(timezone.utc) - timedelta(days=FEED_RECENT_DAYS)).isoformat()
+
+
+def _feed_signal_score(plays, completions, skips, recent_plays):
+    return (plays * FEED_PLAY_WEIGHT + completions * FEED_COMPLETION_WEIGHT
+            + recent_plays * FEED_RECENT_WEIGHT - skips * FEED_SKIP_PENALTY)
+
+
+def _feed_liked_ids():
     with db_connection() as db:
-        rows = db.execute("""SELECT artist, MAX(thumbnail_url) thumbnail, COUNT(*) plays
-            FROM listens WHERE artist != '' GROUP BY lower(artist)
-            ORDER BY plays DESC, MAX(played_at_timestamp) DESC LIMIT ? OFFSET ?""",
-                          (limit, offset)).fetchall()
-    artists, seen = [], set()
+        return {row["video_id"] for row in db.execute("SELECT video_id FROM favorite_tracks").fetchall()}
+
+
+def _feed_artist_ranking():
+    """Artists ranked by how the user really listens to them.
+
+    Returns rows of {name, thumbnail, score, plays}, best first. Artists with
+    no positive score (mostly skipped) are left out. Locally liked songs and
+    favourited artists count as strong positive signals.
+    """
+    cutoff = _feed_recent_cutoff()
+    try:
+        with db_connection() as db:
+            rows = db.execute("""SELECT artist, MAX(thumbnail_url) thumbnail,
+                COUNT(*) plays, COALESCE(SUM(completed), 0) completions,
+                COALESCE(SUM(skipped), 0) skips,
+                SUM(CASE WHEN played_at_timestamp >= ? THEN 1 ELSE 0 END) recent_plays
+                FROM listens WHERE artist != '' AND artist != ? AND title != ?
+                GROUP BY lower(artist)""", (cutoff, PLACEHOLDER_ARTIST, PLACEHOLDER_TITLE)).fetchall()
+            liked_rows = db.execute("""SELECT artist, COUNT(*) likes FROM favorite_tracks
+                WHERE artist != '' GROUP BY lower(artist)""").fetchall()
+            favourited_rows = db.execute("SELECT name FROM favorite_artists").fetchall()
+    except Exception as exc:
+        print(f"Home feed: artist ranking failed: {exc}", flush=True)
+        return []
+    likes = {}
+    for row in liked_rows:
+        key = _primary_artist(row["artist"]).casefold()
+        if key:
+            likes[key] = likes.get(key, 0) + int(row["likes"] or 0)
+    favourited = {_primary_artist(row["name"]).casefold() for row in favourited_rows if clean(row["name"])}
+    merged = {}
     for row in rows:
         name = _primary_artist(row["artist"])
-        if name and name.casefold() not in seen:
-            seen.add(name.casefold())
-            artists.append({"name": name, "thumbnail": row["thumbnail"] or None})
-    return artists
+        if not name:
+            continue
+        key = name.casefold()
+        plays = int(row["plays"] or 0)
+        entry = merged.setdefault(key, {"name": name, "thumbnail": None, "score": 0, "plays": 0})
+        entry["score"] += _feed_signal_score(plays, int(row["completions"] or 0),
+                                              int(row["skips"] or 0), int(row["recent_plays"] or 0))
+        entry["plays"] += plays
+        if row["thumbnail"] and not entry["thumbnail"]:
+            entry["thumbnail"] = row["thumbnail"]
+    for key, entry in merged.items():
+        entry["score"] += likes.get(key, 0) * FEED_LIKE_BONUS
+        if key in favourited:
+            entry["score"] += FEED_LIKE_BONUS
+    ranked = [entry for entry in merged.values() if entry["score"] > 0]
+    ranked.sort(key=lambda entry: (-entry["score"], -entry["plays"], entry["name"].casefold()))
+    return ranked
+
+
+def _feed_top_artists(limit, offset=0):
+    return [{"name": entry["name"], "thumbnail": entry["thumbnail"]}
+            for entry in _feed_artist_ranking()[offset:offset + limit]]
 
 
 def _feed_history(limit, offset):
-    with db_connection() as db:
-        rows = db.execute("""SELECT video_id, MAX(title) title, MAX(artist) artist,
-            MAX(album) album, MAX(thumbnail_url) thumbnail, COUNT(*) plays,
-            MAX(played_at_timestamp) played_at
-            FROM listens WHERE video_id != '' GROUP BY video_id
-            ORDER BY played_at DESC LIMIT ? OFFSET ?""", (limit, offset)).fetchall()
-    return [track for track in (stat_track(row) for row in rows) if track]
+    """Tracks from the user's own history, best-liked first.
+
+    Replays, completed listens, recent plays and likes score higher than a
+    single play. Tracks skipped more than they were completed stay out, so
+    "Back in rotation" and the song radio seeds reflect real favourites.
+    """
+    cutoff = _feed_recent_cutoff()
+    try:
+        with db_connection() as db:
+            rows = db.execute("""SELECT video_id, MAX(title) title, MAX(artist) artist,
+                MAX(album) album, MAX(thumbnail_url) thumbnail, COUNT(*) plays,
+                COALESCE(SUM(completed), 0) completions, COALESCE(SUM(skipped), 0) skips,
+                SUM(CASE WHEN played_at_timestamp >= ? THEN 1 ELSE 0 END) recent_plays,
+                MAX(played_at_timestamp) played_at
+                FROM listens WHERE video_id != '' AND artist != ? AND title != ?
+                GROUP BY video_id""", (cutoff, PLACEHOLDER_ARTIST, PLACEHOLDER_TITLE)).fetchall()
+            liked_ids = _feed_liked_ids()
+    except Exception as exc:
+        print(f"Home feed: history ranking failed: {exc}", flush=True)
+        return []
+    scored = []
+    for row in rows:
+        plays = int(row["plays"] or 0)
+        skips = int(row["skips"] or 0)
+        score = _feed_signal_score(plays, int(row["completions"] or 0), skips, int(row["recent_plays"] or 0))
+        if row["video_id"] in liked_ids:
+            score += FEED_LIKE_BONUS
+        if score <= 0 or (skips and skips >= plays):
+            continue
+        track = stat_track(row)
+        if track:
+            track.update({"playedAt": row["played_at"], "plays": plays})
+            scored.append((score, row["played_at"] or "", track))
+    scored.sort(key=lambda item: item[1], reverse=True)      # newest first ...
+    scored.sort(key=lambda item: item[0], reverse=True)      # ... then best liked
+    deduped, seen_keys = [], set()
+    for _, _, track in scored:
+        key = _feed_track_key(track)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        deduped.append(track)
+    return deduped[offset:offset + limit]
 
 
-def _feed_search_tracks(client, query, limit=16):
-    tracks, seen = [], set()
+HOME_FEED_GENRE_ORDER = list(GENRE_ARTIST_SEEDS)
+
+
+def _feed_genres(top_artists=None):
+    """Genres ordered by how much the user listens to each genre's artists.
+
+    Matched genres come first, strongest match first. Unmatched genres follow
+    in the original order, so a new account still gets a full feed.
+    """
+    names = []
+    for artist in top_artists or []:
+        name = clean(artist.get("name")) if isinstance(artist, dict) else clean(artist)
+        if name:
+            names.append(_primary_artist(name).casefold())
+    scores = {}
+    for genre, seeds in GENRE_ARTIST_SEEDS.items():
+        seed_keys = [clean(seed).casefold() for seed in seeds if clean(seed)]
+        score = 0
+        for index, key in enumerate(names):
+            if any(key == seed or (len(seed) >= 4 and seed in key) or (len(key) >= 4 and key in seed)
+                   for seed in seed_keys):
+                score += max(1, len(names) - index)
+        scores[genre] = score
+    return sorted(HOME_FEED_GENRE_ORDER,
+                  key=lambda genre: (-scores.get(genre, 0), HOME_FEED_GENRE_ORDER.index(genre)))
+
+
+def _feed_artist_shelf_tracks(client, name, limit=16):
+    """Tracks for "Because you listen to X".
+
+    The user's own best-liked tracks by that artist come first, then fresh
+    provider results. Tracks the user keeps skipping stay out.
+    """
+    cutoff = _feed_recent_cutoff()
+    pattern = "%" + name.casefold().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    own, skipped = [], set()
+    try:
+        with db_connection() as db:
+            rows = db.execute("""SELECT video_id, MAX(title) title, MAX(artist) artist,
+                MAX(album) album, MAX(thumbnail_url) thumbnail_url, COUNT(*) plays,
+                COALESCE(SUM(completed), 0) completions, COALESCE(SUM(skipped), 0) skips,
+                SUM(CASE WHEN played_at_timestamp >= ? THEN 1 ELSE 0 END) recent_plays,
+                MAX(played_at_timestamp) played_at
+                FROM listens WHERE artist != '' AND lower(artist) LIKE ? ESCAPE '\\'
+                GROUP BY video_id""", (cutoff, pattern)).fetchall()
+            liked_ids = _feed_liked_ids()
+        scored = []
+        for row in rows:
+            # SQL LIKE is a loose pre-filter; keep whole-credit matches only so
+            # lookalike rappers ("The Nines" vs "Nines") do not leak in.
+            if not _artist_credit_match(name, row["artist"]):
+                continue
+            plays = int(row["plays"] or 0)
+            skips = int(row["skips"] or 0)
+            score = _feed_signal_score(plays, int(row["completions"] or 0), skips, int(row["recent_plays"] or 0))
+            if row["video_id"] in liked_ids:
+                score += FEED_LIKE_BONUS
+            if score <= 0 or (skips and skips >= plays):
+                skipped.add(row["video_id"])
+                continue
+            track = stat_track(row)
+            if track:
+                scored.append((score, row["played_at"] or "", track))
+        scored.sort(key=lambda item: item[1], reverse=True)
+        scored.sort(key=lambda item: item[0], reverse=True)
+        own = [track for _, _, track in scored]
+    except Exception as exc:
+        print(f"Home feed: artist shelf history failed for {name!r}: {exc}", flush=True)
+    out, seen, seen_keys = [], set(), set()
+    for track in own:
+        key = _feed_track_key(track)
+        if track["videoId"] in seen or key in seen_keys:
+            continue
+        seen.add(track["videoId"])
+        seen_keys.add(key)
+        out.append(track)
+        if len(out) >= min(8, limit):
+            break
+    try:
+        provider = _feed_search_tracks(client, f"{name} top tracks", limit=limit + 6, artist=name)
+    except Exception as exc:
+        print(f"Home feed: artist shelf failed for {name!r}: {exc}", flush=True)
+        provider = []
+    for track in provider:
+        video_id = track["videoId"]
+        key = _feed_track_key(track)
+        if video_id in seen or video_id in skipped or key in seen_keys:
+            continue
+        seen.add(video_id)
+        seen_keys.add(key)
+        out.append(track)
+        if len(out) >= limit:
+            break
+    return out[:limit]
+
+
+def _feed_local_favourites(limit=6):
+    """The user's own best-liked tracks, plus the ids they keep skipping."""
+    try:
+        scored = score_rows(preference_scores())
+        liked_ids = _feed_liked_ids()
+        with db_connection() as db:
+            favourited = {_primary_artist(row["name"]).casefold()
+                          for row in db.execute("SELECT name FROM favorite_artists").fetchall() if clean(row["name"])}
+    except Exception as exc:
+        print(f"Quick picks: local history failed: {exc}", flush=True)
+        return [], set()
+    bad = {track["videoId"] for track in scored
+           if track["plays"] and track["skips"] * 2 >= track["plays"] and track["videoId"] not in liked_ids}
+    ranked = []
+    for track in scored:
+        score = track["score"]
+        if track["videoId"] in liked_ids:
+            score += FEED_LIKE_BONUS
+        if _primary_artist(track.get("artist")).casefold() in favourited:
+            score += FEED_LIKE_BONUS
+        if score <= 0 or track["videoId"] in bad:
+            continue
+        ranked.append((score, track))
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    picks = []
+    for _, track in ranked:
+        picks.append({"videoId": track["videoId"], "id": track["videoId"], "title": track["title"],
+                      "artist": track["artist"], "album": track.get("album") or "",
+                      "thumbnail": track.get("thumbnail"), "duration": "", "source": "youtube"})
+        if len(picks) >= limit:
+            break
+    return picks, bad
+
+
+def _feed_search_tracks(client, query, limit=16, artist=None):
+    """Provider search results as playable tracks, one copy per song.
+
+    When artist is given, only tracks credited to that artist are kept, so a
+    loose YouTube search cannot fill a shelf with unrelated songs.
+    """
+    tracks, seen_ids, seen_keys = [], set(), set()
     for item in _search_provider_songs(client, query, limit):
         track = track_data(item)
-        if track and valid_video_id(track["videoId"]) and track["videoId"] not in seen:
-            seen.add(track["videoId"])
-            tracks.append(track)
+        if not track or not valid_video_id(track["videoId"]):
+            continue
+        if artist and not _feed_artist_match(track.get("artist"), artist):
+            continue
+        key = _feed_track_key(track)
+        if track["videoId"] in seen_ids or key in seen_keys:
+            continue
+        seen_ids.add(track["videoId"])
+        seen_keys.add(key)
+        tracks.append(track)
+        if len(tracks) >= limit:
+            break
     return tracks
+
+
+FEED_GENRE_CACHE = {}
+FEED_GENRE_TTL = 300
+
+
+def _feed_genre_tracks(client, genre, suffix="top tracks", limit=16):
+    """Genre shelf tracks from the genre's seed artists, mixed evenly.
+
+    YouTube's search is loose for genre words like "UK Real Rap", so each seed
+    artist is searched instead and only that artist's tracks are kept.
+    """
+    seeds = GENRE_ARTIST_SEEDS.get(genre) or []
+    if client is None or not seeds:
+        return []
+    cache_key = (genre, suffix)
+    cached = FEED_GENRE_CACHE.get(cache_key)
+    if cached and time.time() - cached[0] < FEED_GENRE_TTL:
+        return cached[1]
+    per_artist, seen_ids, seen_keys = [], set(), set()
+    for artist in seeds:
+        try:
+            tracks = _feed_search_tracks(client, f"{artist} {suffix}", limit=10, artist=artist)
+        except Exception as exc:
+            print(f"Home feed: genre shelf failed for {artist!r}: {exc}", flush=True)
+            tracks = []
+        picked = []
+        for track in tracks:
+            key = _feed_track_key(track)
+            if track["videoId"] in seen_ids or key in seen_keys:
+                continue
+            seen_ids.add(track["videoId"])
+            seen_keys.add(key)
+            picked.append(track)
+            if len(picked) >= 6:
+                break
+        if picked:
+            per_artist.append(picked)
+    out, index = [], 0
+    while len(out) < limit and any(index < len(lst) for lst in per_artist):
+        for lst in per_artist:
+            if index < len(lst):
+                out.append(lst[index])
+                if len(out) >= limit:
+                    break
+        index += 1
+    FEED_GENRE_CACHE[cache_key] = (time.time(), out)
+    return out
 
 
 def _feed_ytm_shelves():
@@ -5236,9 +5598,10 @@ def _feed_mix_cards(page, top_artists):
     needs to build the queue on tap (POST /api/mix/compile, /api/mix/<id> or
     /api/home/recommendations?genre=), so the page itself costs no searches."""
     cards = []
+    genres = _feed_genres(top_artists)
     pool = top_artists[page * 3:page * 3 + 6] or top_artists[:6]
     if len(pool) < 2:
-        genre = HOME_FEED_GENRES[page % len(HOME_FEED_GENRES)]
+        genre = genres[page % len(genres)]
         pool = [{"name": name, "thumbnail": None} for name in GENRE_ARTIST_SEEDS[genre]]
     pairs = [(0, 1), (2, 3), (0, 2), (1, 3), (4, 5)]
     for a, b in pairs:
@@ -5257,7 +5620,7 @@ def _feed_mix_cards(page, top_artists):
                       "title": f"{track['title']} Radio", "subtitle": track["artist"] or "Song radio",
                       "thumbnail": track["thumbnail"]})
     for offset in (0, 1):
-        genre = HOME_FEED_GENRES[(page * 2 + offset) % len(HOME_FEED_GENRES)]
+        genre = genres[(page * 2 + offset) % len(genres)]
         cards.append({"id": f"genre-{page}-{offset}", "type": "genre", "genre": genre,
                       "title": f"{genre} Mix", "subtitle": ", ".join(GENRE_ARTIST_SEEDS[genre][:3]),
                       "thumbnail": None})
@@ -5269,34 +5632,25 @@ def build_home_feed_page(page):
     client = _feed_client()
     sections = []
 
-    ytm = _feed_ytm_shelves() if signed_in else []
-    for index, shelf in enumerate(ytm[page * 2:page * 2 + 2]):
-        sections.append({"id": f"ytm-{page}-{index}", "kind": "cards", "source": "youtube",
-                         "title": shelf.get("title") or "From YouTube Music",
-                         "subtitle": shelf.get("strapline") or "", "items": shelf.get("items") or []})
-
     top_artists = _feed_top_artists(40)
     mixes = _feed_mix_cards(page, top_artists)
     if mixes:
         sections.append({"id": f"mixes-{page}", "kind": "mixes",
                          "title": HOME_FEED_MIX_TITLES[page % len(HOME_FEED_MIX_TITLES)], "items": mixes})
 
+    genres = _feed_genres(top_artists)
     if client is not None and page < len(top_artists):
         name = top_artists[page]["name"]
-        try:
-            tracks = _feed_search_tracks(client, f"{name} top tracks")
-        except Exception as exc:
-            print(f"Home feed: artist shelf failed for {name!r}: {exc}", flush=True)
-            tracks = []
+        tracks = _feed_artist_shelf_tracks(client, name)
         if tracks:
             sections.append({"id": f"artist-{page}", "kind": "tracks", "title": f"Because you listen to {name}",
                              "artist": name, "items": tracks})
 
     if client is not None:
-        genre = HOME_FEED_GENRES[page % len(HOME_FEED_GENRES)]
-        query, title = HOME_FEED_VARIANTS[(page // len(HOME_FEED_GENRES)) % len(HOME_FEED_VARIANTS)]
+        genre = genres[page % len(genres)]
+        suffix, title = HOME_FEED_VARIANTS[(page // len(genres)) % len(HOME_FEED_VARIANTS)]
         try:
-            tracks = _feed_search_tracks(client, query.format(genre=genre))
+            tracks = _feed_genre_tracks(client, genre, suffix)
         except Exception as exc:
             print(f"Home feed: genre shelf failed for {genre!r}: {exc}", flush=True)
             tracks = []
@@ -5310,6 +5664,14 @@ def build_home_feed_page(page):
             sections.append({"id": f"history-{page}", "kind": "tracks",
                              "title": HOME_FEED_HISTORY_TITLES[page % len(HOME_FEED_HISTORY_TITLES)],
                              "items": history})
+
+    # YouTube Music's own shelves come after the rows built from this player's
+    # listening, so Home leads with the user's own taste.
+    ytm = _feed_ytm_shelves() if signed_in else []
+    for index, shelf in enumerate(ytm[page * 2:page * 2 + 2]):
+        sections.append({"id": f"ytm-{page}-{index}", "kind": "cards", "source": "youtube",
+                         "title": shelf.get("title") or "From YouTube Music",
+                         "subtitle": shelf.get("strapline") or "", "items": shelf.get("items") or []})
 
     return {"page": page, "has_more": page + 1 < HOME_FEED_PAGES, "signed_in": signed_in,
             "sections": sections}

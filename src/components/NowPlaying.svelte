@@ -6,6 +6,7 @@
   import ScrubBar from './ScrubBar.svelte';
   import LyricsPanel from './LyricsPanel.svelte';
   import Theatre from './Theatre.svelte';
+  import TheatreSuggestions from './TheatreSuggestions.svelte';
   import BackdropVideo from './BackdropVideo.svelte';
   import CoverVideo from './CoverVideo.svelte';
   import QueueList from './QueueList.svelte';
@@ -41,6 +42,7 @@
     if (e.key === 'Escape') {
       e.preventDefault();
       if (fullscreen.on) exitFullscreen();
+      else if (suggestOpen) suggestOpen = false;
       else if (np.theatre) toggleTheatre();
       else closeNowPlaying();
     } else if (e.key === 'F11') {
@@ -49,6 +51,24 @@
       cycleLayout(); wake();
     }
     wake();
+  }
+
+  // Theatre: scrolling down brings in the similar-songs panel; scrolling up closes it.
+  let suggestOpen = $state(false);
+  function onWheel(e) {
+    if (!np.theatre || !track) return;
+    if (e.target instanceof Element && e.target.closest('.tqueue')) return;   // the queue scrolls on its own
+    if (e.deltaY > 6) suggestOpen = true;
+    else if (e.deltaY < -6 && !(e.target instanceof Element && e.target.closest('.tsuggest'))) suggestOpen = false;
+    if (suggestOpen) wake();
+  }
+  $effect(() => { if (!np.theatre) suggestOpen = false; });
+
+  // The Queue chip shows the queue beside the video again, even when the
+  // recommended-songs sheet was covering it.
+  function showTheatreQueue() {
+    suggestOpen = false;
+    if (!np.theatreQueue) toggleTheatreQueue();
   }
 
   const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -60,13 +80,15 @@
 <div
   class="np layout-{np.layout}"
   class:theatre={np.theatre}
-  class:idle={idle && fades}
+  class:suggest-open={suggestOpen}
+  class:idle={idle && fades && !suggestOpen}
   role="dialog"
   aria-modal="true"
   aria-label="Now Playing"
   tabindex="-1"
   onmousemove={wake}
   onpointerdown={wake}
+  onwheel={onWheel}
 >
   <!-- Background -->
   {#if np.theatre}
@@ -95,7 +117,11 @@
       <button class="chip" onclick={cycleLayout} title="Change layout (V)">{layoutName[np.layout]}</button>
     {/if}
     {#if np.theatre}
-      <button class="chip" class:on={np.theatreQueue} onclick={toggleTheatreQueue} aria-pressed={np.theatreQueue} title="Queue (Q)">
+      <button class="chip" class:on={suggestOpen} onclick={() => (suggestOpen = !suggestOpen)} aria-pressed={suggestOpen} title="Recommended songs (scroll down)">
+        <Icon name="music" size={15} />
+        For you
+      </button>
+      <button class="chip" class:on={np.theatreQueue && !suggestOpen} onclick={showTheatreQueue} aria-pressed={np.theatreQueue && !suggestOpen} title="Queue (Q)">
         <Icon name="queue" size={15} />
         Queue
       </button>
@@ -141,8 +167,14 @@
     {/if}
   {/if}
 
-  <!-- Theatre: the queue stays in view beside the video. -->
-  {#if np.theatre && track && np.theatreQueue}
+  <!-- Theatre: scroll down for songs similar to the one playing. -->
+  {#if np.theatre && track}
+    <TheatreSuggestions {track} open={suggestOpen} onclose={() => (suggestOpen = false)} />
+  {/if}
+
+  <!-- Theatre: the queue stays in view beside the video (hidden while the
+       recommended-songs sheet covers it). -->
+  {#if np.theatre && track && np.theatreQueue && !suggestOpen}
     <aside class="tqueue glass scroll" aria-label="Queue">
       <QueueList showNow={false} limit={30} />
     </aside>
@@ -258,7 +290,7 @@
   .centre p { margin: 0; color: var(--text-2); font-size: clamp(16px, 1.3vw, 24px); font-weight: 600; max-width: 70vw; }
 
   footer {
-    position: absolute; left: 0; right: 0; bottom: 0; z-index: 5;
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 7;
     display: flex; justify-content: center; align-items: flex-end; gap: var(--s4);
     padding: 0 var(--s5) var(--s5);
     transition: opacity 500ms var(--ease-out), transform 500ms var(--ease-out);
@@ -289,6 +321,10 @@
   .mini-meta strong { font-size: clamp(24px, 2.4vw, 52px); font-weight: 800; letter-spacing: -0.02em; line-height: 1.05; }
   .mini-meta span { font-size: clamp(15px, 1.1vw, 22px); color: var(--text-2); font-weight: 600; }
   .corner .controls { width: min(560px, 46vw); }
+  /* With the recommended-songs sheet up, the controls sit centred over it and
+     the big corner title steps out of the list's way. */
+  .np.suggest-open footer { justify-content: center; }
+  .np.suggest-open .mini { display: none; }
 
   .np.idle header, .np.idle footer { opacity: 0; pointer-events: none; }
   .np.idle footer { transform: translateY(12px); }

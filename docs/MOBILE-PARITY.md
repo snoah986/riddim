@@ -15,7 +15,7 @@ lives in the Svelte rebuild (`src/mobile/`). `[x]` = ported and checked.
 - [x] cookie `myriddim_remote` (Path=/, 180 days, SameSite=Lax, Secure on https)
 - [x] IndexedDB `myriddim-offline` v3, stores `tracks`, `playlists`, `cache`, `auth`, `queue` (all keyPath `id`), `onversionchange` closes, `onblocked` toast
 - [x] `auth` record `{id:'device', token, device, savedAt}`
-- [x] `cache` keys: `playlists`, `playlist:<id>`, `art:<id>` (data URL), `lyrics:<id>`, `loop:<id>` (blob, newest 5 kept)
+- [x] `cache` keys: `playlists`, `playlist:<id>`, `art:<id>` (data URL), `lyrics:<id>`, `loop4k:<videoId>` (blob per video, newest 3 kept; old `loop:<id>` clips are replaced)
 
 ## Boot, hosts and base URL
 - [x] `/api/registry/health` decides registry mode (published host at `/`)
@@ -82,7 +82,7 @@ lives in the Svelte rebuild (`src/mobile/`). `[x]` = ported and checked.
 - [x] Position state for local and mirrored desktop playback
 - [x] `mirror-audio`: muted proxy stream of the desktop song, silent 2 s WAV loop fallback, retry on touch, re-seek when > 3 s off
 - [x] Page title mirrors the song while the computer plays
-- [x] Backdrop loop video from `/api/media/backdrop?trackId=` (cached 5 in IndexedDB, max 9 MB, skipped on Save-Data/offline)
+- [x] Backdrop clips from `/api/media/backdrop?trackId=&quality=max` (up to 4K; polls while the desktop cuts each one, cached newest 3 in IndexedDB, max 80 MB each); on Wi-Fi the phone searches for up to 3 more versions of the song and cycles up to 4 clips for as long as the song plays, crossfading each clip into the next; on other networks one clip loops; shown behind the app and full player for every song; standalone/offline/no clip falls back to moving cover art
 
 ## Screens
 - [x] Bottom tabs: Home, Search, Library, Offline, Now, Party (only in a party)

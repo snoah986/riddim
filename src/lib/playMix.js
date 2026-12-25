@@ -23,6 +23,7 @@ export async function mixTracks(card) {
     : await get(path, query ? Object.fromEntries(new URLSearchParams(query)) : null, { timeout: 45000 });
   const tracks = uniqueTracks(res?.tracks);
   if (!tracks.length) throw new Error('empty mix');
+  if (res?.empty_artists?.length) toast(`No songs found for ${res.empty_artists.join(', ')}. The rest of the mix plays.`);
   cache.set(key, tracks);
   return tracks;
 }

@@ -1,5 +1,7 @@
 // Artist blends the user made with "Combine artists", newest first, kept on
 // this computer so they can be played again from Home.
+import { makeBlendCard } from '../mixes.js';
+
 const KEY = 'riddim.blends';
 const MAX = 12;
 
@@ -13,15 +15,7 @@ function load() {
 export const blends = $state({ list: load() });
 
 export function blendCard(artists) {
-  const names = artists.map((a) => (typeof a === 'string' ? a : a.name)).filter(Boolean);
-  return {
-    id: 'blend:' + names.map((n) => n.toLowerCase()).sort().join('|'),
-    type: 'artists',
-    artists: names,
-    title: names.length > 2 ? `${names.slice(0, -1).join(', ')} & ${names.at(-1)}` : names.join(' + '),
-    subtitle: 'Your blend',
-    thumbnail: artists.find((a) => a?.thumbnail)?.thumbnail || null,
-  };
+  return makeBlendCard(artists);
 }
 
 export function rememberBlend(card) {

@@ -2,9 +2,9 @@
 // tap, "Combine artists" blends and the "Jump back in" row. Needs a paired
 // player: a published host on its own has none of these routes.
 
-import { S, request, playList, send, showToast } from './app.svelte.js';
+import { S, request, playList, send, showToast, useCloud } from './app.svelte.js';
 import { readStore, writeStore } from './storage.js';
-import { mixRequest, appendSections } from '../../lib/mixes.js';
+import { mixRequest, appendSections, makeBlendCard } from '../../lib/mixes.js';
 
 export const F = $state({ sections: [], page: 0, hasMore: true, loading: false, failed: false, busy: null, blends: readStore('myriddim.blends') || [] });
 let generation = 0;
@@ -15,12 +15,28 @@ export function resetFeed() {
   Object.assign(F, { sections: [], page: 0, hasMore: true, loading: false, failed: false });
 }
 
+async function cloudFeed(page) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  try {
+    const response = await fetch('/api/home/feed?page=' + encodeURIComponent(page), { cache: 'no-store', signal: controller.signal });
+    const data = await response.json().catch(() => ({}));
+    if (response.ok) return data;
+    const error = Error(data.error || `Feed failed (${response.status})`);
+    error.status = response.status;
+    throw error;
+  } finally { clearTimeout(timer); }
+}
+
 export async function loadMoreFeed() {
-  if (!S.token || F.loading || !F.hasMore || F.failed || Date.now() < waitUntil) return false;
+  const cloud = useCloud() || (!S.token && S.registry);
+  if ((!S.token && !S.registry) || F.loading || !F.hasMore || F.failed || Date.now() < waitUntil) return false;
   const gen = generation;
   F.loading = true;
   try {
-    const res = await request('/api/home/feed?page=' + F.page, { timeout: 45000 });
+    const res = cloud
+      ? await cloudFeed(F.page)
+      : await request('/api/home/feed?page=' + F.page, { timeout: 45000 });
     if (gen !== generation) return false;
     F.sections = appendSections(F.sections, res.sections || []);
     F.hasMore = !!res.has_more;
@@ -66,6 +82,7 @@ export async function playMix(card) {
         : { timeout: 45000 });
       tracks = uniqueTracks(res.tracks);
       if (!tracks.length) throw Object.assign(Error('empty'), { status: 422 });
+      if (res.empty_artists?.length) showToast(`No songs for ${res.empty_artists.join(', ')}. Mixed the rest.`);
       mixCache.set(card.id, tracks);
     }
     playTracks(tracks, 0);
@@ -79,15 +96,9 @@ export async function playMix(card) {
 }
 
 export function blendCard(artists) {
-  const names = artists.map((a) => (typeof a === 'string' ? a : a.name)).filter(Boolean);
-  return {
-    id: 'blend:' + names.map((n) => n.toLowerCase()).sort().join('|'),
-    type: 'artists', artists: names,
-    title: names.length > 2 ? `${names.slice(0, -1).join(', ')} & ${names[names.length - 1]}` : names.join(' + '),
-    subtitle: 'Your blend',
-    thumbnail: (artists.find((a) => a && a.thumbnail) || {}).thumbnail || null,
-  };
+  return makeBlendCard(artists);
 }
+
 
 export function rememberBlend(card) {
   F.blends = [card, ...F.blends.filter((b) => b.id !== card.id)].slice(0, 12);

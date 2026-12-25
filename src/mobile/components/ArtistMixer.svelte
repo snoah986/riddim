@@ -4,6 +4,7 @@
   import Cover from './Cover.svelte';
   import { showToast } from '../lib/app.svelte.js';
   import { F, playMix, blendCard, rememberBlend, suggestedArtists, findArtists } from '../lib/feed.svelte.js';
+  import { artistKey } from '../../lib/mixes.js';
 
   const MAX = 5;
   let open = $state(false);
@@ -12,16 +13,21 @@
   let query = $state('');
   let results = $state([]);
   let searching = $state(false);
+  let loading = $state(false);
   let loaded = false;
 
-  const keyOf = (a) => (a.name || '').trim().toLowerCase();
+  const keyOf = artistKey;
   const isPicked = (a) => picked.some((p) => keyOf(p) === keyOf(a));
+  const same = (a, b) => keyOf(a) === keyOf(b);
 
   async function expand() {
     open = !open;
     if (!open || loaded) return;
     loaded = true;
-    try { suggested = (await suggestedArtists()).slice(0, 24); } catch { loaded = false; }
+    loading = true;
+    try { suggested = (await suggestedArtists()).slice(0, 24); }
+    catch { loaded = false; }
+    finally { loading = false; }
   }
 
   function toggle(a) {
@@ -47,7 +53,7 @@
 
   function add(a) {
     if (!isPicked(a)) toggle(a);
-    if (!suggested.some((s) => keyOf(s) === keyOf(a))) suggested = [a, ...suggested];
+    if (!suggested.some((s) => same(s, a))) suggested = [a, ...suggested];
     query = ''; results = [];
   }
 
@@ -68,9 +74,13 @@
   {#if open}
     <div class="picked">
       {#each picked as a (keyOf(a))}
-        <button class="chip on" onclick={() => toggle(a)}>{a.name} <Icon name="close" size={12} /></button>
+        <button class="chip on" onclick={() => toggle(a)} title="Remove {a.name}">
+          {#if a.thumbnail}<Cover src={a.thumbnail} size={22} radius={11} icon="user" />{/if}
+          {a.name} <Icon name="close" size={12} />
+        </button>
       {/each}
       {#if picked.length < 2}<span class="hint">Pick {2 - picked.length} more</span>{/if}
+      {#if picked.length}<button class="clear" onclick={() => (picked = [])}>Clear</button>{/if}
     </div>
 
     <label class="find">
@@ -81,8 +91,12 @@
     {#if query.trim().length >= 2}
       <div class="results">
         {#if searching && !results.length}<span class="hint">Searching…</span>{/if}
-        {#each results as r (r.id || r.name)}
-          <button class="row" onclick={() => add(r)}><Cover src={r.thumbnail} size={36} radius={18} icon="user" /><span class="ellipsis">{r.name}</span></button>
+        {#each results as r (keyOf(r))}
+          <button class="row" onclick={() => add(r)} aria-pressed={isPicked(r)}>
+            <Cover src={r.thumbnail} size={36} radius={18} icon="user" />
+            <span class="ellipsis">{r.name}</span>
+            {#if isPicked(r)}<Icon name="check" size={16} />{/if}
+          </button>
         {/each}
         {#if !searching && !results.length}
           <button class="row" onclick={() => add({ id: null, name: query.trim(), thumbnail: null })}><span class="plus">+</span><span class="ellipsis">Add “{query.trim()}”</span></button>
@@ -90,15 +104,22 @@
       </div>
     {/if}
 
+    {#if loading && !suggested.length}<span class="hint">Loading artists…</span>{/if}
+
     {#if suggested.length}
       <div class="suggest">
         {#each suggested as a (keyOf(a))}
-          {#if !isPicked(a)}<button class="chip" onclick={() => toggle(a)}>{a.name}</button>{/if}
+          {#if !isPicked(a)}
+            <button class="chip" onclick={() => toggle(a)}>
+              {#if a.thumbnail}<Cover src={a.thumbnail} size={22} radius={11} icon="user" />{/if}
+              {a.name}
+            </button>
+          {/if}
         {/each}
       </div>
     {/if}
 
-    <button class="pill accent go" disabled={picked.length < 2 || !!F.busy} onclick={create}>
+    <button class="pill accent go" disabled={picked.length < 2 || !!F.busy} onclick={create} title={picked.length < 2 ? 'Pick at least 2 artists' : 'Create mix'}>
       {F.busy && F.busy.startsWith('blend:') ? 'Mixing…' : 'Create mix'}
     </button>
   {/if}
@@ -115,6 +136,7 @@
   .suggest { max-height: 128px; overflow-y: auto; }
   .chip.on { background: var(--accent); color: var(--accent-ink); border-color: transparent; display: inline-flex; align-items: center; gap: 4px; }
   .hint { color: var(--text-3); font-size: 13px; align-self: center; }
+  .clear { color: var(--text-3); font-size: 13px; text-decoration: underline; margin-left: auto; align-self: center; }
   .find { display: flex; align-items: center; gap: 8px; height: 42px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--glass-line); color: var(--text-3); }
   .find input { flex: 1; min-width: 0; background: none; border: 0; color: var(--text-1); font: inherit; font-size: 16px; outline: none; }
   .results { display: grid; gap: 2px; }
