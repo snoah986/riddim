@@ -3,6 +3,7 @@
   // lyrics, remote control of the computer, Party guest view and pairing.
   import { onMount } from 'svelte';
   import Ambient from './components/Ambient.svelte';
+  import AppBar from './components/AppBar.svelte';
   import TabBar from './components/TabBar.svelte';
   import MiniPlayer from './components/MiniPlayer.svelte';
   import FullPlayer from './components/FullPlayer.svelte';
@@ -41,6 +42,7 @@
 
 <Ambient />
 <div class="app">
+  <AppBar />
   <main class="screens">
     {#key S.screen}
       <section class="screen" aria-label={S.screen}>

@@ -11,7 +11,7 @@
   import ArtistMixer from '../components/ArtistMixer.svelte';
   import { F, resetFeed, loadMoreFeed, retryFeed, playMix, playTracks, forgetBlend, jumpBackIn } from '../lib/feed.svelte.js';
   import { greeting } from '../../lib/format.js';
-  import { S, request, showScreen, openPairing, playList, playSavedTrack, cacheGet, cachePut, idbAll, useCloud, standalone, accountActive } from '../lib/app.svelte.js';
+  import { S, request, showScreen, openPairing, playList, playSavedTrack, cacheGet, cachePut, idbAll, useCloud, standalone, accountActive, nowTrack, isPlaying, togglePlayback, isOffline } from '../lib/app.svelte.js';
   import { openPlaylist, localSummaries, localPlaylists } from '../lib/library.svelte.js';
   import { runSearch } from '../lib/search.svelte.js';
 
@@ -23,6 +23,15 @@
   let sentinel = $state();
   let atBottom = false;
   const hello = greeting();
+  const track = $derived(nowTrack());
+  const playing = $derived(isPlaying());
+  function heroMood() {
+    const h = new Date().getHours();
+    return h < 5 ? 'Late one? Something calm to wind down.'
+      : h < 12 ? 'Good morning. Start with something upbeat.'
+      : h < 18 ? 'Good afternoon. Pick up where you left off.'
+      : 'Good evening. Ease into the night.';
+  }
 
   // Load on open, and again once the phone pairs (the feed starts over).
   let feedFor;
@@ -69,8 +78,14 @@
     saved = (await idbAll('tracks').catch(() => [])).slice(-6).reverse().map(({ blob, ...rest }) => rest);
     if (accountActive()) {
       // Direct YouTube account: playlists, Liked Music and history come from
-      // the account. The phone's own playlists sit after them.
+      // the account. Offline, the last saved list and the phone's own
+      // playlists show instead.
+      const known = Array.isArray(cached) ? cached : [];
+      items = [...known, ...localSummaries()];
+      const cachedLiked = await cacheGet('playlist:LM');
+      if (cachedLiked?.tracks?.length) picks = cachedLiked.tracks.slice(0, 12);
       jumpBackIn().then((value) => { jump = value; }).catch(() => {});
+      if (navigator.onLine === false) return;
       try {
         const data = await request('/api/playlists');
         const list = Array.isArray(data) ? data : (data.playlists || []);
@@ -87,7 +102,7 @@
             await cachePut('playlist:LM', { id: 'LM', title: detail.title || 'Liked Music', tracks });
           }
         }
-      } catch { /* the home screen keeps what is on this phone */ }
+      } catch { items = [...known, ...localSummaries()]; /* keep what is on this phone */ }
       return;
     }
     if (useCloud() || !S.token) {
@@ -117,11 +132,36 @@
 </script>
 
 <header class="m-head">
-  <div><small>{hello}</small><h1>Riddim</h1></div>
-  <div class="m-actions">{#if S.token}<button class="round" onclick={() => (S.drawer = 'wrapped')} aria-label="Your Wrapped"><Icon name="wrapped" size={20} /></button>{/if}<button class="round" onclick={openPairing} aria-label="Connect YouTube account"><Icon name="user" size={20} /></button></div>
+  <div><h1>{hello}</h1></div>
+  <div class="m-actions"><button class="round" onclick={openPairing} aria-label="Connect YouTube account"><Icon name="user" size={20} /></button></div>
 </header>
 <div class="m-scroll body">
+  {#if track && (track.videoId || track.id)}
+    <section class="hero glass playing" aria-label="Now playing">
+      <Cover src={track.thumbnail} size={68} radius={16} />
+      <div class="hero-copy">
+        <span class="kind">{playing ? 'Playing now' : 'Continue where you left off'}</span>
+        <strong class="ellipsis">{track.title || 'Untitled'}</strong>
+        <small class="ellipsis">{track.artist || ''}</small>
+      </div>
+      <button class="hero-play" onclick={togglePlayback} aria-label={playing ? 'Pause' : 'Play'}><Icon name={playing ? 'pause' : 'play'} size={23} /></button>
+    </section>
+  {:else}
+    <section class="hero glass">
+      <div class="hero-copy">
+        <span class="kind">For you, right now</span>
+        <strong>{heroMood()}</strong>
+        <small>Search for a song, or pick a shelf below.</small>
+      </div>
+      <button class="hero-play" onclick={() => showScreen('search')} aria-label="Search"><Icon name="search" size={21} /></button>
+    </section>
+  {/if}
+
   <button class="search glass" onclick={() => showScreen('search')}><Icon name="search" size={19} /><span>Songs, artists, moods</span></button>
+
+  {#if isOffline()}
+    <p class="offline glass"><i></i><span>You’re offline. Saved songs and playlists on this phone still work.</span></p>
+  {/if}
 
   {#if standalone() && !S.account}
     <button class="connect glass" onclick={openPairing}>
@@ -218,6 +258,15 @@
 
 <style>
   .body { flex: 1; min-height: 0; padding: 4px var(--m-pad) 24px; }
+  .hero { display: flex; align-items: center; gap: 14px; padding: 14px; margin-bottom: 12px; border-radius: var(--r-panel); background-color: rgb(255 255 255 / 0.04); box-shadow: var(--shadow-float); }
+  .hero-copy { flex: 1; min-width: 0; display: grid; gap: 2px; }
+  .hero .kind { font-size: 11px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); }
+  .hero strong { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; font-variation-settings: var(--display); }
+  .hero small { font-size: 13px; color: var(--text-2); }
+  .hero-play { flex: none; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); box-shadow: 0 10px 28px -8px rgb(var(--accent-rgb) / 0.55); transition: transform var(--t-fast) var(--ease-out); }
+  .hero-play:active { transform: scale(0.93); }
+  .offline { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 10px; padding: 10px 14px; border-radius: 16px; color: var(--text-2); font-size: 13px; line-height: 1.4; text-align: left; }
+  .offline i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #ffb454; }
   .search { display: flex; align-items: center; gap: 10px; width: 100%; height: 48px; padding: 0 16px; border-radius: var(--r-pill); color: var(--text-3); font-size: 15px; }
   .connect { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; margin-top: 10px; padding: 8px 14px; border-radius: 20px; text-align: left; color: var(--text-3); }
   .connect .ring { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; flex: none; background: rgb(var(--accent-rgb) / 0.16); color: var(--accent); }

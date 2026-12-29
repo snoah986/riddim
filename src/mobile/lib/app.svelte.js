@@ -59,6 +59,7 @@ export const S = $state({
   pairBusy: false,
   retryBusy: false,
   scanning: false,
+  online: typeof navigator === 'undefined' ? true : navigator.onLine !== false,
   connectionError: false,
   toast: '',
   toastKey: 0,
@@ -134,15 +135,23 @@ export function withToken(options) {
 }
 
 // --- hosts and addresses -------------------------------------------------------
+const REGISTRY_KEY = 'myriddim.registry';
 async function detectRegistry() {
   // The published app answers this; the desktop's own page does not.
   try {
     const response = await fetch('/api/registry/health', { cache: 'no-store' });
-    if (!response.ok) return false;
+    if (!response.ok) { removeItem(REGISTRY_KEY); return false; }
     const data = await response.json();
-    return !!(data && data.ok);
-  } catch { return false; }
+    const ok = !!(data && data.ok);
+    if (ok) setItem(REGISTRY_KEY, '1'); else removeItem(REGISTRY_KEY);
+    return ok;
+  } catch {
+    // No connection: the phone still opens in the mode it last knew, so the
+    // saved songs and on-phone playlists keep working offline.
+    return getItem(REGISTRY_KEY) === '1';
+  }
 }
+export const isOffline = () => !S.online;
 export async function resolveBase() {
   // A scanned link carries the player's own address: use it before asking
   // the registry, which can lag behind a fresh tunnel.
@@ -234,7 +243,7 @@ async function cloudRequest(path, options, attempt = 0) {
     }
     return await response.json();
   } catch (error) {
-    if (attempt < 1 && canRetry && !(error && error.status >= 400 && error.status < 500)) {
+    if (attempt < 1 && canRetry && navigator.onLine !== false && !(error && error.status >= 400 && error.status < 500)) {
       await sleep(500);
       return await cloudRequest(path, options, attempt + 1);
     }
@@ -282,7 +291,7 @@ export async function request(path, options, attempt = 0) {
     }
     return await response.json();
   } catch (error) {
-    if (attempt < 1 && canRetry && !/locked/i.test(String(error && error.message))) { await sleep(500); return await request(path, options, attempt + 1); }
+    if (attempt < 1 && canRetry && navigator.onLine !== false && !/locked/i.test(String(error && error.message))) { await sleep(500); return await request(path, options, attempt + 1); }
     throw error;
   } finally { clearTimeout(timer); }
 }
@@ -2163,7 +2172,18 @@ export function start() {
       sync();
     }).catch(() => {});
   });
-  window.addEventListener('online', () => { if (S.token) sync(); else restoreAuth().catch(() => {}); });
+  S.online = navigator.onLine !== false;
+  window.addEventListener('offline', () => {
+    S.online = false;
+    if (!S.local) S.stateStale = true;
+    render();
+  });
+  window.addEventListener('online', () => {
+    S.online = true;
+    render();
+    if (S.token) sync();
+    else if (S.registry) restoreAuth().catch(() => {});
+  });
   window.addEventListener('hashchange', () => {
     // A link opened while the app is already on screen only changes the hash,
     // so this is the only place that sees it. An explicit scan or link always

@@ -35,12 +35,14 @@ img { -webkit-touch-callout: none; }
 }
 .m-scroll::-webkit-scrollbar { display: none; }
 
-/* Screen header: big Inter Display title, round glass buttons. */
+/* Screen header: big Inter Display title, round glass buttons. The slim
+   AppBar above carries the safe area and the desktop-style brand row. */
 .m-head {
   display: flex; align-items: flex-end; justify-content: space-between; gap: 10px;
-  padding: calc(var(--safe-top) + 10px) var(--m-pad) 10px;
+  padding: 4px var(--m-pad) 8px;
 }
-.m-head h1 { font-size: 32px; font-weight: 750; letter-spacing: -0.035em; line-height: 1.05; font-variation-settings: var(--display); }
+.m-head h1 { font-size: 30px; font-weight: 750; letter-spacing: -0.035em; line-height: 1.05; font-variation-settings: var(--display); }
+.offline-note { margin: 6px 0 2px; padding: 9px 13px; border-radius: 14px; background: var(--glass); border: 1px solid var(--glass-line); color: var(--text-2); font-size: 12.5px; line-height: 1.4; }
 .m-head small { display: block; margin-bottom: 4px; color: var(--text-3); font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
 .m-actions { display: flex; gap: 6px; }
 

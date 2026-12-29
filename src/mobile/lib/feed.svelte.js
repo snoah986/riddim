@@ -33,6 +33,8 @@ async function cloudFeed(page) {
 export async function loadMoreFeed() {
   const cloud = useCloud() || (!S.token && S.registry);
   if ((!S.token && !S.registry) || F.loading || !F.hasMore || F.failed || Date.now() < waitUntil) return false;
+  // Offline: keep the shelves already on screen and do not show an error.
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
   const gen = generation;
   F.loading = true;
   try {
@@ -46,7 +48,8 @@ export async function loadMoreFeed() {
     return true;
   } catch (error) {
     if (gen !== generation) return false;
-    if (error && error.status === 429) waitUntil = Date.now() + 8000;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) F.failed = false;
+    else if (error && error.status === 429) waitUntil = Date.now() + 8000;
     else F.failed = true;
     return false;
   } finally {

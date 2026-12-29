@@ -2,7 +2,7 @@
   import Icon from '../../components/Icon.svelte';
   import TrackRow from '../components/TrackRow.svelte';
   import Skeleton from '../components/Skeleton.svelte';
-  import { S } from '../lib/app.svelte.js';
+  import { S, isOffline } from '../lib/app.svelte.js';
   import { Q, runSearch, switchSource } from '../lib/search.svelte.js';
 
   let text = $state(Q.query);
@@ -31,8 +31,12 @@
   {#if Q.status === 'loading'}
     <Skeleton rows={7} />
   {:else if Q.status === 'error'}
-    <p class="empty">Neither YouTube nor SoundCloud is answering.<br />Check the connection and try again.</p>
-    <button class="retry" onclick={() => runSearch(Q.query)}>Try again</button>
+    {#if isOffline()}
+      <p class="empty">You’re offline.<br />Search needs the internet. Saved songs still play.</p>
+    {:else}
+      <p class="empty">Neither YouTube nor SoundCloud is answering.<br />Check the connection and try again.</p>
+      <button class="retry" onclick={() => runSearch(Q.query)}>Try again</button>
+    {/if}
   {:else if Q.status === 'done' && !Q.results.length}
     <p class="empty">No songs found on {Q.source === 'soundcloud' ? 'SoundCloud' : 'YouTube'}.</p>
   {:else if Q.status === 'done'}

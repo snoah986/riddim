@@ -3,7 +3,7 @@
   import Icon from '../../components/Icon.svelte';
   import Cover from '../components/Cover.svelte';
   import Skeleton from '../components/Skeleton.svelte';
-  import { S, showScreen, openPairing, standalone } from '../lib/app.svelte.js';
+  import { S, showScreen, openPairing, standalone, isOffline } from '../lib/app.svelte.js';
   import { L, loadLibrary, toggleLibrarySort, librarySorted, openPlaylist, openSavedPlaylist } from '../lib/library.svelte.js';
 
   const FILTERS = [['all', 'All'], ['playlists', 'Playlists'], ['albums', 'Albums'], ['downloaded', 'Downloaded'], ['recaps', 'Recaps']];
@@ -28,6 +28,7 @@
   <div class="chips" role="group" aria-label="Library filter">
     {#each FILTERS as [key, label]}<button class="chip" class:active={L.filter === key} onclick={() => { L.filter = key; }}>{label}</button>{/each}
   </div>
+  {#if isOffline()}<p class="offline-note">Offline · showing playlists on this phone and the last saved list.</p>{/if}
 
   {#if L.filter === 'albums'}
     <p class="empty">Albums are not in this library yet.<br />Songs live in playlists for now.</p>

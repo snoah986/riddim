@@ -84,6 +84,14 @@ def status():
         return dict(_STATE)
 
 
+def active():
+    """True while an interactive sign-in window is open."""
+    with _LOCK:
+        proc = _ACTIVE.get("proc")
+        stop = _ACTIVE.get("stop")
+        return proc is not None and proc.poll() is None and stop is not None and not stop.is_set()
+
+
 def find_chromium():
     """Absolute path of Chrome (preferred) or Edge, or None."""
     for pattern in CHROMIUM_CANDIDATES:
@@ -337,3 +345,69 @@ def switch_account(profile_dir, activate, timeout=DEFAULT_TIMEOUT):
     """Forget the profile's account, then reopen the capture flow."""
     reset_profile(profile_dir)
     return start(profile_dir, activate, timeout)
+
+
+def refresh_session(profile_dir, activate, timeout=20):
+    """Re-read the app's Chrome profile without showing a window.
+
+    Google rotates its session cookies, so the copy saved in browser.json goes
+    stale after some hours (overnight, or when the computer sleeps). Chrome on
+    this PC still has the sign-in saved in the app's own profile, so a short
+    hidden visit lets Google refresh the cookies. The fresh jar is handed to
+    ``activate``; the profile itself is never changed or erased here.
+
+    Returns activate's result, or None when the profile has no saved sign-in
+    or Chrome cannot be opened. Never raises for a normal miss.
+    """
+    profile = Path(profile_dir)
+    if not (profile / "Default" / "Network" / "Cookies").is_file():
+        return None
+    if active():
+        return None
+    binary = find_chromium()
+    if not binary:
+        return None
+    port = _free_port()
+    proc = None
+    try:
+        proc = subprocess.Popen(
+            [binary, f"--user-data-dir={profile}", f"--remote-debugging-port={port}",
+             "--headless=new", "--disable-gpu", "--no-first-run",
+             "--no-default-browser-check", "--window-size=1120,820", SIGN_IN_URL],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        deadline = time.time() + max(5, timeout)
+        cookies = None
+        while time.time() < deadline and proc.poll() is None:
+            current = _browser_cookies(port)
+            if current:
+                google = _cookie_jar(current, "google.com")
+                youtube = _cookie_jar(current, "youtube.com")
+                if _signed_in(google) and _youtube_ready(youtube):
+                    # Let YouTube finish issuing its own session cookies.
+                    time.sleep(1.0)
+                    cookies = _browser_cookies(port) or current
+                    break
+            time.sleep(0.4)
+        if not cookies:
+            return None
+        google = _cookie_jar(cookies, "google.com")
+        youtube = _cookie_jar(cookies, "youtube.com")
+        if not (_signed_in(google) and _youtube_ready(youtube)):
+            return None
+        return activate(build_headers(_cookie_jar(cookies)))
+    except Exception as exc:  # noqa: BLE001 - a silent miss must not break startup
+        _LOG.warning("Could not refresh the saved YouTube session: %s", _short(exc, 300))
+        return None
+    finally:
+        if proc is not None:
+            try:
+                _close_window(port, proc)
+            except Exception:
+                pass
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                proc.wait(timeout=5)
+            except Exception:
+                pass

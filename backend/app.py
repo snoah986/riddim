@@ -2067,12 +2067,14 @@ def track_data(track):
         **({"setVideoId": clean(track.get("setVideoId"))} if track.get("setVideoId") else {}),
     }
 
-def session_state():
+def session_state(auto_refresh=True):
     """Probe the live session's entitlement with one lightweight liked-song call.
 
     When browser.json credentials lapse, YouTube serves the logged-out liked
     page ("Looking for what you've liked?") and ytmusicapi raises a parse
     error — the earliest reliable signal that the session needs re-auth.
+    A lapsed session is refreshed once from the saved Chrome profile first, so
+    a restart or sleep does not send the user back to the sign-in screen.
     """
     client = get_yt()
     if client is None:
@@ -2081,6 +2083,14 @@ def session_state():
         client.get_liked_songs(limit=1)
         return "ok"
     except Exception:
+        if auto_refresh and auto_refresh_session():
+            client = get_yt()
+            if client is not None:
+                try:
+                    client.get_liked_songs(limit=1)
+                    return "ok"
+                except Exception:
+                    pass
         return "expired"
 
 
@@ -2821,6 +2831,70 @@ def _chrome_activate(headers):
     """Persist a captured session and hand the account back to the UI."""
     _activate_auth_payload(headers)
     return _account_payload()
+
+
+# --- Keeping the saved session fresh ----------------------------------------
+# Google rotates its session cookies, so the copy saved in browser.json goes
+# stale after some hours (overnight, or after the computer sleeps). The app's
+# own Chrome profile still has the sign-in saved, so a hidden visit refreshes
+# the cookies and rewrites browser.json without asking the user to connect
+# again. This is the difference between "stays signed in" and "asked to sign
+# in after every restart or sleep".
+_AUTH_REFRESH_LOCK = threading.Lock()
+_AUTH_REFRESH_LAST = 0.0
+AUTH_REFRESH_GAP = 60.0
+
+
+def auto_refresh_session(min_gap=AUTH_REFRESH_GAP):
+    """Refresh the saved YouTube session from the app's Chrome profile.
+
+    Returns True when fresh cookies were captured and validated. Never raises;
+    a missing Chrome or profile just leaves the caller's expired result.
+    """
+    global _AUTH_REFRESH_LAST
+    if get_yt() is None:
+        return False
+    with _AUTH_REFRESH_LOCK:
+        now = time.time()
+        if now - _AUTH_REFRESH_LAST < max(0.0, min_gap):
+            return False
+        _AUTH_REFRESH_LAST = now
+    try:
+        if chrome_login.active():
+            return False
+    except Exception:
+        pass
+    try:
+        account = chrome_login.refresh_session(CHROME_PROFILE, _chrome_activate, timeout=18)
+    except Exception:
+        logger.warning("Could not refresh the saved YouTube session", exc_info=True)
+        return False
+    if account is None:
+        return False
+    logger.info("Refreshed the saved YouTube session from the browser profile")
+    return True
+
+
+def _auth_keeper_loop(interval=900):
+    """Heal a lapsed session in the background (for example after sleep)."""
+    while True:
+        time.sleep(interval)
+        try:
+            if get_yt() is not None and find_auth_file() is not None:
+                session_state(auto_refresh=True)
+        except Exception:
+            pass
+
+
+def start_auth_keeper(interval=900):
+    if os.environ.get("RIDDIM_NO_AUTH_KEEPER") == "1":
+        return None
+    thread = threading.Thread(target=_auth_keeper_loop, args=(interval,), name="auth-keeper", daemon=True)
+    thread.start()
+    return thread
+
+
+start_auth_keeper()
 
 
 @app.post("/api/auth/chrome/start")

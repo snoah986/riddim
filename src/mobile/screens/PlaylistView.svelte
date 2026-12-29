@@ -97,7 +97,7 @@
     {#if pl?.status === 'loading' && !tracks.length}
       <Skeleton rows={8} />
     {:else if pl?.status === 'error'}
-      <p class="empty">Could not open this playlist.<br />The player did not answer in time.<br /><button class="pill" onclick={() => openPlaylist(pl.id, pl.title)}>Try again</button></p>
+      <p class="empty">{#if pl?.reason === 'offline'}You’re offline.<br />Save this playlist on this phone to play it offline.{:else}Could not open this playlist.<br />The player did not answer in time.{/if}<br /><button class="pill" onclick={() => openPlaylist(pl.id, pl.title)}>Try again</button></p>
     {:else if !tracks.length}
       <p class="empty">This playlist has no playable tracks.</p>
     {:else if editing}
@@ -126,7 +126,7 @@
 <style>
   .page { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: rgb(5 5 6 / 0.55); backdrop-filter: blur(30px); -webkit-backdrop-filter: blur(30px); animation: push-in var(--t-page) var(--ease-out); }
   @keyframes push-in { from { opacity: 0; transform: translateX(24px); } }
-  .top { padding: calc(var(--safe-top) + 6px) var(--m-pad) 0; }
+  .top { padding: 6px var(--m-pad) 0; }
   .body { flex: 1; min-height: 0; padding: 0 var(--m-pad) 24px; }
   .hero { display: grid; justify-items: center; text-align: center; gap: 8px; padding: 6px 0 14px; }
   .hero :global(.cover) { box-shadow: 0 20px 50px -12px rgb(var(--accent-rgb) / 0.35); }

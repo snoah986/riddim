@@ -91,21 +91,26 @@ export async function loadLibrary() {
   L.saved = await idbAll('playlists').catch(() => []);
   if (accountActive()) {
     // Direct YouTube account: playlists come from the account, and the
-    // phone's own playlists stay at the top.
-    L.items = local;
-    L.fromCache = false;
-    L.status = local.length ? 'done' : 'loading';
+    // phone's own playlists stay at the top. Offline, the last saved list
+    // and the phone's playlists are shown at once.
+    const known = Array.isArray(cached) ? cached : [];
+    L.items = [...known, ...local];
+    L.fromCache = known.length > 0;
+    L.status = L.items.length ? 'done' : 'loading';
+    if (navigator.onLine === false) { L.status = 'done'; L.fromCache = true; return; }
     try {
       const data = await request('/api/playlists');
       const items = Array.isArray(data) ? data : (data.playlists || []);
       await cachePut('playlists', items);
       L.items = [...local, ...items];
+      L.fromCache = false;
       L.status = 'done';
       warmPlaylistCache(items);
     } catch {
-      L.items = local;
+      L.items = [...known, ...local];
+      L.fromCache = known.length > 0;
       L.status = 'done';
-      showToast('Could not load your YouTube playlists');
+      if (navigator.onLine !== false) showToast('Could not load your YouTube playlists · showing saved ones');
     }
     return;
   }
@@ -193,8 +198,10 @@ export async function openPlaylist(id, title) {
       S.playlist = { id, title: saved.title || title || 'Saved playlist', tracks: saved.tracks, offline: true, status: 'done' };
       showToast('Saved copy — plays on this phone');
     } else if (!S.playlist.tracks || !S.playlist.tracks.length) {
-      S.playlist = { ...S.playlist, status: 'error' };
-    } else showToast('Showing the saved copy');
+      S.playlist = { ...S.playlist, status: 'error', reason: navigator.onLine === false ? 'offline' : 'network' };
+    } else {
+      if (navigator.onLine !== false) showToast('Showing the saved copy');
+    }
   }
 }
 
