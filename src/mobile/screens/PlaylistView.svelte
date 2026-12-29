@@ -29,10 +29,17 @@
     event.currentTarget.setPointerCapture?.(event.pointerId);
     drag = { from: index, to: index, dy: 0, h: row.getBoundingClientRect().height || 64, y: event.clientY };
   }
+  const isExtra = (t) => !!t && (t.source === 'soundcloud' || t.riddimOnly);
   function dragMove(event) {
     if (!drag) return;
     const dy = event.clientY - drag.y;
-    const to = Math.max(0, Math.min(tracks.length - 1, drag.from + Math.round(dy / drag.h)));
+    // SoundCloud songs stay at the bottom of a YouTube playlist. YouTube songs
+    // stay above them; SoundCloud songs reorder among themselves.
+    const firstExtra = tracks.findIndex(isExtra);
+    const movingExtra = isExtra(tracks[drag.from]);
+    const min = movingExtra && firstExtra >= 0 ? firstExtra : 0;
+    const max = !movingExtra && firstExtra >= 0 ? firstExtra - 1 : tracks.length - 1;
+    const to = Math.max(min, Math.min(Math.max(min, max), drag.from + Math.round(dy / drag.h)));
     drag = { ...drag, dy, to };
   }
   function dragEnd() {
@@ -100,7 +107,7 @@
              style:transform={drag?.from === i ? `translateY(${drag.dy}px)` : `translateY(${shift(i)}px)`}>
           <button class="minus" onclick={() => removeFromOpen(item)} aria-label="Remove {item.title}"><Icon name="close" size={16} stroke={2.4} /></button>
           {#if item.thumbnail}<img src={item.thumbnail} alt="" />{/if}
-          <span class="copy"><strong class="ellipsis">{item.title}</strong><small class="ellipsis">{item.artist || ''}</small></span>
+          <span class="copy"><strong class="ellipsis">{item.title}</strong><small class="ellipsis">{item.artist || ''}{#if isExtra(item)} · Riddim only{/if}</small></span>
           <span class="handle" role="button" tabindex="-1" aria-label="Drag to reorder"
                 onpointerdown={(e) => dragStart(e, i)} onpointermove={dragMove} onpointerup={dragEnd} onpointercancel={dragEnd}>
             <Icon name="grip" size={22} />
@@ -109,7 +116,8 @@
       {/each}
     {:else}
       {#each tracks as item (keyOf(item))}
-        <TrackRow {item} list={tracks} {offline} download={!offline} saved={savedIds.has(item.videoId || item.id)} onplay={offline ? playSaved : undefined} />
+        <TrackRow {item} list={tracks} {offline} download={!offline} saved={savedIds.has(item.videoId || item.id)} onplay={offline ? playSaved : undefined}
+                  sub={isExtra(item) ? `SC · ${item.artist || ''} · Riddim only` : undefined} />
       {/each}
     {/if}
   </div>

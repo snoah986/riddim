@@ -1749,6 +1749,7 @@ export async function downloadCurrent(chosen) {
 // iOS shows the Now Playing card for a playing <audio> element; the Media
 // Session API fills in the title, the artwork, the scrubber and the buttons.
 let mediaSessionBound = false;
+const mediaHandlers = {};
 function publishMetadata(track) {
   const session = navigator.mediaSession;
   if (!session || !track || typeof MediaMetadata !== 'function') return;
@@ -1769,6 +1770,7 @@ function updateMediaSession(track, audio) {
   const session = navigator.mediaSession;
   if (!session) return;
   try { session.playbackState = audio && !audio.paused ? 'playing' : 'paused'; } catch { /* ignore */ }
+  applyLockScreenButtons();
   syncMediaPosition(audio);
 }
 function syncMediaPosition(audio) {
@@ -1949,13 +1951,34 @@ function initMediaSession() {
       if (onDesktop()) send('next');
     },
   };
-  // The lock screen shows previous and next track buttons, not 10 second
-  // skip buttons. Clear the skip actions on every platform; the scrubber
-  // (seekto) still moves inside the song.
-  for (const [action, handler] of Object.entries(handlers)) {
+  Object.assign(mediaHandlers, handlers);
+  applyLockScreenButtons();
+  // The locked screen's Now Playing card can come from the mirror element
+  // (the computer plays) as well as the local decks. Re-apply the buttons
+  // when any of them starts.
+  for (const id of ['local-audio', 'fade-audio', 'mirror-audio']) {
+    const element = document.getElementById(id);
+    if (!element || element.dataset.lockBound) continue;
+    element.dataset.lockBound = '1';
+    element.addEventListener('playing', () => { try { applyLockScreenButtons(); } catch { /* ignore */ } });
+  }
+}
+
+// iOS ignores Media Session handlers that were set before a song becomes Now
+// Playing, and then shows 10 second skip buttons. Register them again every
+// time sound starts, with the skip actions set and cleared, so the lock screen
+// shows previous and next song. The scrubber still seeks (seekto).
+function applyLockScreenButtons() {
+  const session = navigator.mediaSession;
+  if (!session) return;
+  try {
+    if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback';
+  } catch { /* not supported on this phone */ }
+  for (const [action, handler] of Object.entries(mediaHandlers)) {
     try { session.setActionHandler(action, handler); } catch { /* action not supported */ }
   }
   for (const action of ['seekbackward', 'seekforward']) {
+    try { session.setActionHandler(action, () => {}); } catch { /* action not supported */ }
     try { session.setActionHandler(action, null); } catch { /* action not supported */ }
   }
 }
@@ -1976,6 +1999,7 @@ function bindDecks() {
       cloudRetries = 0;
       clearCloudRetry();
       renderLocalTransport();
+      try { applyLockScreenButtons(); } catch { /* ignore */ }
     });
     audio.addEventListener('pause', () => {
       syncLog(`l-pause deck=${deckId} ${describeDeck(audio)}`);

@@ -1,7 +1,8 @@
 <script>
   // Account and pairing. On the published phone app, the user connects their
-  // YouTube account directly on the phone (Google device code, no computer).
-  // Pairing with a computer stays for party mode and remote control.
+  // YouTube account directly on the phone: Google sign-in opens in the phone
+  // browser, like the desktop app. Pairing with a computer stays for party
+  // mode and remote control.
   import Icon from '../../components/Icon.svelte';
   import { S, submitPairCode, retryPairing, stopScan, showPairOverlay, standalone } from '../lib/app.svelte.js';
   import { A, connectAccount, cancelConnect, disconnectAccount, accountName } from '../lib/account.svelte.js';
@@ -17,7 +18,7 @@
     : S.registry ? 'YouTube account' : 'Connect to your computer');
   const copy = $derived(mode === 'pairing' ? 'Hold on'
     : mode === 'resume' ? 'Your computer is offline'
-    : S.registry ? 'Sign in on this phone. No computer needed.'
+    : S.registry ? 'Sign in with Google in the phone browser. No computer needed.'
     : 'Pair with Riddim on your computer');
   const note = $derived(S.pair.note || 'In Riddim on your computer open Settings → Phone & Remote, then tap Scan QR code here or type the six-digit code.');
   // A party guest never needs to pair; a paired or standalone phone can close this.
@@ -50,10 +51,9 @@
             </div>
             <button class="pill" onclick={disconnectAccount}>Disconnect</button>
           {:else if A.waiting}
-            <p class="step">Open <a href={A.link} target="_blank" rel="noopener noreferrer">google.com/device</a> on any device and enter this code:</p>
-            <strong class="code tnum">{A.code}</strong>
-            <a class="pill accent" href={A.link} target="_blank" rel="noopener noreferrer">Open google.com/device</a>
-            <p class="wait"><span class="spin"></span>Waiting for you to enter the code…</p>
+            <p class="step">Sign in to Google in the browser with the account you want Riddim to use. Keep this screen open, then come back here.</p>
+            {#if A.link}<a class="pill accent" href={A.link} target="_blank" rel="noopener noreferrer">Open Google sign-in</a>{/if}
+            <p class="wait"><span class="spin"></span>Waiting for you to finish in Google…</p>
             <button class="pill" onclick={cancelConnect}>Cancel</button>
           {:else}
             <button class="pill accent" disabled={A.connecting} onclick={connectAccount}>{A.connecting ? 'Starting…' : 'Connect YouTube account'}</button>

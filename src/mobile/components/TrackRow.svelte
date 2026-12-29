@@ -3,7 +3,7 @@
   // download and add buttons. The add button opens the quick-add sheet (play
   // next, queue, playlists); long press opens the song menu.
   import Icon from '../../components/Icon.svelte';
-  import { S, showToast, openSheetFor, playFromRow, rememberSource } from '../lib/app.svelte.js';
+  import { S, showToast, openSheetFor, playFromRow, rememberSource, accountActive, useCloud } from '../lib/app.svelte.js';
   import { queueAdd } from '../lib/downloads.svelte.js';
   import { longpress } from '../lib/actions.js';
   import { openAddSheet } from '../lib/playlists.svelte.js';
@@ -15,6 +15,9 @@
   const preview = $derived(item.stream === 'preview');
   const missing = $derived(item.stream === 'none');
   const queued = $derived(S.queueAdded.includes(id));
+  // SoundCloud songs can join playlists on this phone, and account playlists
+  // in Riddim. When the phone only controls a computer, leave the button off.
+  const addable = $derived(!offline && (item.source !== 'soundcloud' || accountActive() || useCloud()));
   let busy = $state(false);
   let done = $state(false);
 
@@ -47,7 +50,7 @@
       {#if busy}<span class="dots">…</span>{:else}<Icon name={saved || done ? 'check' : 'download'} size={19} />{/if}
     </button>
   {/if}
-  {#if !offline && item.source !== 'soundcloud' && (S.token || S.registry)}
+  {#if addable && (S.token || S.registry || accountActive())}
     <button class="act" class:on={queued} onclick={() => openAddSheet(item)} aria-label="Add to playlist or queue" data-no-longpress>
       <Icon name={queued ? 'check' : 'listAdd'} size={20} />
     </button>

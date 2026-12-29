@@ -53,14 +53,15 @@ export async function openAddSheet(track) {
   if (!track) return;
   S.sheetTrack = track;
   S.sheet = 'add';
-  if (!isYouTube(track)) return;
   const id = idOf(track);
+  const yt = isYouTube(track);
   if (localOnly()) {
     L.items = localSummaries();
     if (id) P.membership = { ...P.membership, [id]: localMembership(id) };
     return;
   }
-  if (!L.items.length) {
+  const hasRemote = () => L.items.some((p) => p && p.owned && !p.local && p.id !== 'LM');
+  if (!L.items.length || (accountActive() && !hasRemote())) {
     P.loading = true;
     try {
       const data = await request('/api/playlists');
@@ -72,7 +73,8 @@ export async function openAddSheet(track) {
   if (id && !P.membership[id]) {
     const own = localMembership(id);
     try {
-      const data = await request('/api/playlist/membership?video_id=' + encodeURIComponent(id), { timeout: 30000 });
+      const query = '/api/playlist/membership?video_id=' + encodeURIComponent(id) + (yt ? '' : '&source=soundcloud');
+      const data = await request(query, { timeout: 30000 });
       P.membership = { ...P.membership, [id]: { ...own, ...(data.membership || {}) } };
     } catch { P.membership = { ...P.membership, [id]: own }; }
   }
@@ -108,6 +110,10 @@ export function queueLast(track) {
 
 export async function togglePlaylist(track, playlist) {
   if (!track || P.busy || !playlist) return;
+  if (!isYouTube(track) && !localOnly() && !accountActive() && !isLocalPlaylist(playlist.id)) {
+    showToast('SoundCloud songs can go in playlists on this phone.');
+    return;
+  }
   P.busy = playlist.id;
   const id = idOf(track);
   const had = inPlaylist(track, playlist.id);
@@ -132,17 +138,26 @@ export async function togglePlaylist(track, playlist) {
       }
       return;
     }
+    const extra = !isYouTube(track);
     if (had) {
-      await post('/api/playlist/remove-track', { playlist_id: playlist.id, video_id: id, set_video_id: track.setVideoId || undefined });
+      const body = extra
+        ? { playlist_id: playlist.id, video_id: id, source: 'soundcloud' }
+        : { playlist_id: playlist.id, video_id: id, set_video_id: track.setVideoId || undefined };
+      await post('/api/playlist/remove-track', body);
       setMember(track, playlist.id, false);
       dropCachedPlaylist(playlist.id);
+      if (extra) L.items = L.items.map((p) => (p.id === playlist.id ? { ...p, count: Math.max(0, (Number(p.count) || 0) - 1) } : p));
       showToast(`Removed from ${playlist.title}`);
     } else {
-      await post('/api/playlist/add-track', { playlist_id: playlist.id, video_id: id });
+      const body = extra
+        ? { playlist_id: playlist.id, video_id: id, source: 'soundcloud', track }
+        : { playlist_id: playlist.id, video_id: id };
+      await post('/api/playlist/add-track', body);
       setMember(track, playlist.id, true);
       rememberUse(playlist.id);
       dropCachedPlaylist(playlist.id);
-      showToast(`Added to ${playlist.title}`);
+      if (extra) L.items = L.items.map((p) => (p.id === playlist.id ? { ...p, count: (Number(p.count) || 0) + 1 } : p));
+      showToast(extra ? `Added to ${playlist.title} · Riddim only` : `Added to ${playlist.title}`);
     }
   } catch (error) {
     if (error && error.status === 409) { setMember(track, playlist.id, true); showToast(`Already in ${playlist.title}`); }
@@ -165,8 +180,13 @@ export async function createWithTrack(title, track) {
     }
     const res = await post('/api/playlist/create', { title: name, description: '' });
     if (res && res.id && track) {
-      try { await post('/api/playlist/add-track', { playlist_id: res.id, video_id: idOf(track) }); setMember(track, res.id, true); }
-      catch { /* the playlist exists even if the first song failed */ }
+      try {
+        const body = isYouTube(track)
+          ? { playlist_id: res.id, video_id: idOf(track) }
+          : { playlist_id: res.id, video_id: idOf(track), source: 'soundcloud', track };
+        await post('/api/playlist/add-track', body);
+        setMember(track, res.id, true);
+      } catch { /* the playlist exists even if the first song failed */ }
     }
     if (res && res.id) {
       rememberUse(res.id);
@@ -213,13 +233,15 @@ export function moveInOpen(from, to) {
     if (!moveInLocalPlaylist(pl.id, from, to)) setOpenTracks(pl.id, before);
     return;
   }
-  const next = list[to + 1] || null;
+  const extra = !isYouTube(t);
+  const nextSame = list.slice(to + 1).find((item) => item && isYouTube(item) === !extra) || null;
   enqueue(async () => {
     try {
-      await post('/api/playlist/move-track', {
-        playlist_id: pl.id, video_id: idOf(t), set_video_id: t.setVideoId || undefined,
-        before_video_id: next ? idOf(next) : undefined, before_set_video_id: next?.setVideoId || undefined,
-      });
+      const body = extra
+        ? { playlist_id: pl.id, video_id: idOf(t), source: 'soundcloud', before_video_id: nextSame ? idOf(nextSame) : undefined }
+        : { playlist_id: pl.id, video_id: idOf(t), set_video_id: t.setVideoId || undefined,
+            before_video_id: nextSame ? idOf(nextSame) : undefined, before_set_video_id: nextSame?.setVideoId || undefined };
+      await post('/api/playlist/move-track', body);
     } catch {
       setOpenTracks(pl.id, before);
       showToast('Could not move that song');
@@ -241,8 +263,12 @@ export function removeFromOpen(track) {
   }
   enqueue(async () => {
     try {
-      await post('/api/playlist/remove-track', { playlist_id: pl.id, video_id: idOf(track), set_video_id: track.setVideoId || undefined });
+      const body = isYouTube(track)
+        ? { playlist_id: pl.id, video_id: idOf(track), set_video_id: track.setVideoId || undefined }
+        : { playlist_id: pl.id, video_id: idOf(track), source: 'soundcloud' };
+      await post('/api/playlist/remove-track', body);
       setMember(track, pl.id, false);
+      if (!isYouTube(track)) L.items = L.items.map((p) => (p.id === pl.id ? { ...p, count: Math.max(0, (Number(p.count) || 0) - 1) } : p));
       showToast('Removed from playlist');
     } catch {
       setOpenTracks(pl.id, before);

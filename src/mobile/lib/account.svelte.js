@@ -1,6 +1,8 @@
 // Direct YouTube account sign-in on the phone itself, with no computer.
-// The server shows a short Google code; the user types it at google.com/device.
-// The account token stays on this phone and is sent as X-Riddim-Account.
+// Tapping Connect opens Google's sign-in page in the phone browser. Google
+// sends the browser back to this site, which saves the account and hands a
+// one-time token to the phone. The account token stays on this phone and is
+// sent as X-Riddim-Account.
 
 import { S, showToast, clearAccount } from './app.svelte.js';
 import { readStore, writeStore, removeItem } from './storage.js';
@@ -9,18 +11,22 @@ export const A = $state({
   status: 'idle',          // idle | starting | waiting | done | error | expired
   connecting: false,
   waiting: false,
-  session: '',
-  code: '',
-  link: 'https://www.google.com/device',
-  interval: 5,
+  link: '',
   error: '',
 });
 
+const PENDING_KEY = 'myriddim.accountPending';
 let timer = null;
 let deadline = 0;
+let handoff = '';
 
 function stopTimer() {
   if (timer) { clearTimeout(timer); timer = null; }
+}
+
+function newHandoff() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 export function saveAccount(account) {
@@ -39,28 +45,39 @@ export function accountName() {
 export async function connectAccount() {
   if (A.connecting) return;
   stopTimer();
+  // Open the window here, inside the tap, so the phone's popup blocker
+  // allows it. It goes to Google as soon as the server gives the link.
+  let win = null;
+  try { win = window.open('about:blank', '_blank'); } catch { win = null; }
   A.connecting = true;
   A.status = 'starting';
   A.error = '';
-  A.code = '';
-  A.session = '';
+  A.link = '';
   try {
-    const response = await fetch('/api/yt/auth/start', { method: 'POST', cache: 'no-store' });
+    handoff = newHandoff();
+    const response = await fetch('/api/yt/auth/web', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ handoff }),
+      cache: 'no-store',
+    });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok || !data.session) {
+    if (!response.ok || !data.url) {
+      try { win && win.close(); } catch { /* already closed */ }
       A.error = data.error || 'Could not start YouTube sign-in.';
       A.status = 'error';
       return;
     }
-    A.session = data.session;
-    A.code = data.user_code || '';
-    A.link = data.verification_url || 'https://www.google.com/device';
-    A.interval = Math.max(5, Number(data.interval) || 5);
-    deadline = Date.now() + (Number(data.expires_in) || 600) * 1000;
+    A.link = data.url;
+    deadline = Date.now() + (Number(data.expires_in) || 900) * 1000;
+    writeStore(PENDING_KEY, { handoff, deadline });
     A.waiting = true;
     A.status = 'waiting';
+    if (win && !win.closed) { try { win.location.href = data.url; } catch { /* use the link button */ } }
+    else { try { location.href = data.url; } catch { /* use the link button */ } }
     poll(0);
   } catch {
+    try { win && win.close(); } catch { /* already closed */ }
     A.error = 'Could not reach the server. Try again.';
     A.status = 'error';
   } finally {
@@ -68,71 +85,65 @@ export async function connectAccount() {
   }
 }
 
+function finish(account, token) {
+  stopTimer();
+  A.waiting = false;
+  A.status = 'done';
+  A.error = '';
+  A.link = '';
+  handoff = '';
+  removeItem(PENDING_KEY);
+  saveAccount({
+    token,
+    name: (account && account.name) || '',
+    picture: (account && account.picture) || '',
+  });
+  showToast(account && account.name ? `Connected as ${account.name}` : 'YouTube account connected');
+}
+
+function fail(status, error) {
+  stopTimer();
+  A.waiting = false;
+  A.status = status;
+  A.error = error;
+  A.link = '';
+  handoff = '';
+  removeItem(PENDING_KEY);
+}
+
 function poll(retries) {
   stopTimer();
-  if (!A.waiting || !A.session) return;
+  if (!A.waiting || !handoff) return;
   if (Date.now() > deadline) {
-    A.waiting = false;
-    A.status = 'expired';
-    A.error = 'The code expired. Tap Connect to get a new one.';
+    fail('expired', 'The sign-in page expired. Tap Connect YouTube account again.');
     return;
   }
   timer = setTimeout(async () => {
-    if (!A.waiting) return;
+    if (!A.waiting || !handoff) return;
     try {
-      const response = await fetch('/api/yt/auth/poll?session=' + encodeURIComponent(A.session), { cache: 'no-store' });
+      const response = await fetch('/api/yt/auth/web/poll?handoff=' + encodeURIComponent(handoff), { cache: 'no-store' });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        A.waiting = false;
-        A.status = 'error';
-        A.error = data.error || 'Could not finish YouTube sign-in.';
+        if (response.status >= 500) { poll(Math.min(3, retries + 1)); return; }
+        fail('error', data.error || 'Could not finish YouTube sign-in.');
         return;
       }
-      if (data.status === 'done' && data.token) {
-        A.waiting = false;
-        A.status = 'done';
-        A.error = '';
-        A.code = '';
-        A.session = '';
-        saveAccount({
-          token: data.token,
-          name: (data.account && data.account.name) || '',
-          picture: (data.account && data.account.picture) || '',
-        });
-        showToast(data.account && data.account.name ? `Connected as ${data.account.name}` : 'YouTube account connected');
-        return;
-      }
-      if (data.status === 'denied') {
-        A.waiting = false;
-        A.status = 'error';
-        A.error = 'Sign-in was cancelled.';
-        return;
-      }
-      if (data.status === 'expired') {
-        A.waiting = false;
-        A.status = 'expired';
-        A.error = 'The code expired. Tap Connect to get a new one.';
-        return;
-      }
-      if (data.status === 'error') {
-        A.waiting = false;
-        A.status = 'error';
-        A.error = data.error || 'Could not finish YouTube sign-in.';
-        return;
-      }
-      if (data.interval) A.interval = Math.max(5, Number(data.interval) || A.interval);
+      if (data.status === 'done' && data.token) { finish(data.account || {}, data.token); return; }
+      if (data.status === 'error') { fail('error', data.error || 'Could not finish YouTube sign-in.'); return; }
+      if (data.status === 'expired') { fail('expired', 'The sign-in page expired. Tap Connect YouTube account again.'); return; }
       poll(0);
     } catch {
       poll(Math.min(3, retries + 1));
     }
-  }, Math.max(2000, A.interval * 1000 + retries * 2000));
+  }, Math.max(1500, 2000 + retries * 1500));
 }
 
 export function cancelConnect() {
   stopTimer();
   A.waiting = false;
-  A.session = '';
-  A.code = '';
+  A.link = '';
+  handoff = '';
+  removeItem(PENDING_KEY);
   if (A.status === 'waiting' || A.status === 'starting') { A.status = 'idle'; A.error = ''; }
 }
 
@@ -166,4 +177,20 @@ export async function refreshAccount() {
       clearAccount();
     }
   } catch { /* keep the saved account while the network is down */ }
+}
+
+// A sign-in that was started before the app reloaded (the browser page came
+// back to Riddim) picks up where it left off.
+const savedPending = readStore(PENDING_KEY);
+if (savedPending && savedPending.handoff && Number(savedPending.deadline) > Date.now()) {
+  handoff = savedPending.handoff;
+  deadline = Number(savedPending.deadline);
+  A.waiting = true;
+  A.status = 'waiting';
+  poll(0);
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && A.waiting) poll(0);
+  });
 }

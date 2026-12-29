@@ -43,10 +43,9 @@
 
   {#if !paired}
     <p class="note">Pair this phone with your computer to add songs to playlists.</p>
-  {:else if !youtube}
-    <p class="note">Only YouTube Music songs can go in playlists.</p>
   {:else}
     <p class="sheet-title">Add to playlist</p>
+    {#if !youtube}<p class="note sc">SoundCloud songs stay in Riddim only. They are not added to your YouTube playlist.</p>{/if}
     {#if all.length > 6 || naming}
       <div class="find">
         <Icon name={naming ? 'plus' : 'search'} size={16} />
