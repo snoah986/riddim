@@ -319,7 +319,7 @@
           onopen={() => openPlaylist(p.id)} onplay={() => playPlaylist(p)} menu={() => playlistMenu(p)} />
       {/each}
       {#each state.recent.items as t, i (t.videoId)}
-        <MediaCard title={t.title} subtitle={t.artist} image={t.thumbnail}
+        <MediaCard title={t.title} subtitle={t.artist} image={t.thumbnail} onartist={() => openArtist({ id: t.artistId, name: t.artist })}
           playing={current()?.videoId === t.videoId && player.playing}
           onopen={() => playQueue(state.recent.items, i)}
           onplay={() => playQueue(state.recent.items, i)}
@@ -355,7 +355,7 @@
   {#if state.forgotten.loading || state.forgotten.items.length}
     <Shelf title="Forgotten favourites" loading={state.forgotten.loading}>
       {#each state.forgotten.items as t, i (t.videoId)}
-        <MediaCard title={t.title} subtitle={t.artist} image={t.thumbnail}
+        <MediaCard title={t.title} subtitle={t.artist} image={t.thumbnail} onartist={() => openArtist({ id: t.artistId, name: t.artist })}
           playing={current()?.videoId === t.videoId && player.playing}
           onopen={() => playQueue(state.forgotten.items, i)}
           onplay={() => playQueue(state.forgotten.items, i)}
@@ -376,7 +376,7 @@
   {#if state.discover.loading || state.discover.items.length}
     <Shelf title="Discover" loading={state.discover.loading}>
       {#each state.discover.items as t, i (t.videoId)}
-        <MediaCard title={t.title} subtitle={t.artist} image={t.thumbnail}
+        <MediaCard title={t.title} subtitle={t.artist} image={t.thumbnail} onartist={() => openArtist({ id: t.artistId, name: t.artist })}
           playing={current()?.videoId === t.videoId && player.playing}
           onopen={() => playQueue(state.discover.items, i)}
           onplay={() => playQueue(state.discover.items, i)}
@@ -399,7 +399,7 @@
     <Shelf title="New releases" loading={state.releases.loading}>
       {#each state.releases.items as item (item.kind + ':' + item.id)}
         {#if item.kind === 'song'}
-          <MediaCard title={item.title} subtitle={item.subtitle} image={item.image}
+          <MediaCard title={item.title} subtitle={item.subtitle} image={item.image} onartist={item.artist ? () => openArtist({ id: item.artistId, name: item.artist }) : null}
             onopen={() => playReleaseSong(item)} onplay={() => playReleaseSong(item)}
             track={item.track} menu={() => trackMenu(item.track)} />
         {:else if item.kind === 'album'}

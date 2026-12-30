@@ -3,7 +3,7 @@
 // On the published app (no computer) the library is the playlists kept on the
 // phone itself, so it works fully on its own.
 
-import { S, request, showToast, cacheGet, cachePut, idbAll, idbGet, useCloud, accountActive } from './app.svelte.js';
+import { S, request, showToast, cacheGet, cachePut, idbAll, idbGet, useCloud, accountActive, rememberDetail } from './app.svelte.js';
 import { readStore, writeStore } from './storage.js';
 
 export const L = $state({
@@ -167,6 +167,9 @@ export function librarySorted(items) {
 
 export async function openPlaylist(id, title) {
   if (!id) return;
+  if (S.drawer === 'playlist' && S.playlist && S.playlist.id === id && S.playlist.status !== 'error') return;
+  const retrying = S.drawer === 'playlist' && S.playlist?.status === 'error';
+  if (!retrying && (S.drawer === 'playlist' || S.drawer === 'artist' || S.drawer === 'album')) rememberDetail();
   S.playerOpen = false;
   S.drawer = 'playlist';
   if (isLocalPlaylist(id) || useCloud() || !S.token) {
@@ -208,6 +211,8 @@ export async function openPlaylist(id, title) {
 export async function openSavedPlaylist(id) {
   const saved = await idbGet('playlists', id);
   if (!saved) return;
+  if (S.drawer === 'playlist' && S.playlist && S.playlist.id === id) return;
+  if (S.drawer === 'playlist' || S.drawer === 'artist' || S.drawer === 'album') rememberDetail();
   S.playerOpen = false;
   S.drawer = 'playlist';
   S.playlist = { id, title: saved.title || 'Saved playlist', tracks: saved.tracks || [], offline: true, status: 'done' };

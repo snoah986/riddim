@@ -9,6 +9,7 @@
   import { art, clock, toTrack } from '../lib/format.js';
   import { addToQueue, playQueue } from '../lib/stores/player.svelte.js';
   import { openPlaylistPicker } from '../lib/stores/library.svelte.js';
+  import { openArtist } from '../lib/nav.js';
 
   /** @type {{ track: any, open?: boolean, onclose?: () => void }} */
   let { track, open = false, onclose = () => {} } = $props();
@@ -118,7 +119,7 @@
               </span>
               <span class="copy">
                 <strong class="ellipsis" title={item.title}>{item.title}</strong>
-                <span class="ellipsis">{item.artist}</span>
+                <span class="ellipsis">{#if item.artist}<button class="link-btn ellipsis" onclick={(e) => { e.stopPropagation(); openArtist({ id: item.artistId, name: item.artist }); }} title="Go to {item.artist}">{item.artist}</button>{/if}</span>
               </span>
               {#if item.duration}<span class="dur">{clock(item.duration)}</span>{/if}
             </button>

@@ -13,7 +13,7 @@
 
   let {
     title = '', subtitle = '', image = null, round = false, wide = false,
-    onopen = null, onplay = null, menu = null, playing = false, playTitle = 'Play',
+    onopen = null, onplay = null, onartist = null, menu = null, playing = false, playTitle = 'Play',
     // A song card: shows Add to playlist / Add to queue on hover.
     track = null,
   } = $props();
@@ -109,8 +109,15 @@
   </div>
   {#if title}
     <div class="text">
-      <span class="t ellipsis">{title}</span>
-      {#if subtitle}<span class="s ellipsis">{subtitle}</span>{/if}
+      <button class="t link-btn ellipsis" onclick={(e) => { stop(e); if (onopen) onopen(); else onplay?.(); }}
+              ondblclick={stop} title={title}>{title}</button>
+      {#if subtitle}
+        {#if onartist}
+          <button class="s link-btn ellipsis" onclick={(e) => { stop(e); onartist(); }} ondblclick={stop} title={subtitle}>{subtitle}</button>
+        {:else}
+          <span class="s ellipsis">{subtitle}</span>
+        {/if}
+      {/if}
     </div>
   {/if}
 </div>

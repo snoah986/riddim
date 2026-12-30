@@ -17,6 +17,8 @@
   import Offline from './screens/Offline.svelte';
   import Party from './screens/Party.svelte';
   import PlaylistView from './screens/PlaylistView.svelte';
+  import ArtistView from './screens/ArtistView.svelte';
+  import AlbumView from './screens/AlbumView.svelte';
   import Wrapped from './screens/Wrapped.svelte';
   import { startListenLog } from './lib/listens.js';
   import { S, start } from './lib/app.svelte.js';
@@ -54,6 +56,8 @@
       </section>
     {/key}
     {#if S.drawer === 'playlist'}<PlaylistView />{/if}
+    {#if S.drawer === 'artist'}<ArtistView />{/if}
+    {#if S.drawer === 'album'}<AlbumView />{/if}
     {#if S.drawer === 'wrapped'}<Wrapped />{/if}
   </main>
   <MiniPlayer />

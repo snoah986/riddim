@@ -13,6 +13,7 @@
   import { openMenu } from '../lib/stores/ui.svelte.js';
   import { sound, setAutoplay } from '../lib/stores/sound.svelte.js';
   import { art, clock } from '../lib/format.js';
+  import { openArtist } from '../lib/nav.js';
 
   /** @type {{ limit?: number, showNow?: boolean }} */
   let { limit = 0, showNow = true } = $props();
@@ -157,8 +158,8 @@
             <span class="playover"><Icon name="play" size={16} /></span>
           </button>
           <div class="copy">
-            <strong class="ellipsis" title={t.title}>{t.title}</strong>
-            <span class="ellipsis">{t.artist || ''}{#if t.requestedBy}<span class="guest">· {t.requestedBy}</span>{/if}{#if t.radio || t.autoplay}<span class="tag">radio</span>{/if}</span>
+            <button class="title link-btn ellipsis" onclick={(e) => { e.stopPropagation(); jumpTo(i); }} title="Play {t.title}">{t.title}</button>
+            <span class="sub ellipsis">{#if t.artist}<button class="link-btn ellipsis" onclick={(e) => { e.stopPropagation(); openArtist({ id: t.artistId, name: t.artist }); }} title="Go to {t.artist}">{t.artist}</button>{/if}{#if t.requestedBy}<span class="guest">· {t.requestedBy}</span>{/if}{#if t.radio || t.autoplay}<span class="tag">radio</span>{/if}</span>
           </div>
           {#if t.duration}<span class="dur tnum">{typeof t.duration === 'number' ? clock(t.duration) : t.duration}</span>{/if}
           <div class="acts">
@@ -229,6 +230,9 @@
   }
   .cover:hover .playover, .cover:focus-visible .playover { opacity: 1; }
   .copy { flex: 1; min-width: 0; display: grid; gap: 2px; }
+  .copy .title { font-size: 14px; font-weight: 650; color: var(--text-1); }
+  .copy .sub { display: block; font-size: 12.5px; color: var(--text-3); }
+  .copy .sub .link-btn { font-size: inherit; color: inherit; max-width: 100%; }
   .copy strong { font-size: 14px; font-weight: 650; color: var(--text-1); }
   .copy span { font-size: 12.5px; color: var(--text-3); }
   .guest { margin-left: 4px; color: var(--accent); font-weight: 650; }

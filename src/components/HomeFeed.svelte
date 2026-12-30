@@ -144,7 +144,7 @@
     {:else if section.kind === 'tracks'}
       <Shelf title={section.title}>
         {#each section.items as t (t.videoId)}
-          <MediaCard title={t.title} subtitle={t.artist} image={t.thumbnail} playing={isPlaying(t)}
+          <MediaCard title={t.title} subtitle={t.artist} image={t.thumbnail} playing={isPlaying(t)} onartist={() => openArtist({ id: t.artistId, name: t.artist })}
             onopen={() => playSong(section.items, t)} onplay={() => playSong(section.items, t)}
             track={t} menu={() => trackMenu(t)} />
         {/each}
@@ -153,7 +153,7 @@
       <Shelf title={section.title}>
         {#each section.items as item (item.kind + ':' + item.id)}
           {#if item.kind === 'song'}
-            <MediaCard title={item.title} subtitle={item.subtitle} image={item.image} playing={isPlaying(item.track)}
+            <MediaCard title={item.title} subtitle={item.subtitle} image={item.image} playing={isPlaying(item.track)} onartist={item.track?.artist ? () => openArtist({ id: item.track.artistId, name: item.track.artist }) : null}
               onopen={() => playSong(section.songs, item.track)} onplay={() => playSong(section.songs, item.track)}
               track={item.track} menu={() => trackMenu(item.track)} />
           {:else if item.kind === 'album'}

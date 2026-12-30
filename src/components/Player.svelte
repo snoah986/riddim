@@ -10,6 +10,7 @@
   import { trackMenu } from '../lib/menus.js';
   import { art } from '../lib/format.js';
   import { openNowPlaying } from '../lib/stores/nowplaying.svelte.js';
+  import { openArtist } from '../lib/nav.js';
   import { sound } from '../lib/stores/sound.svelte.js';
   import PartyPill from './PartyPill.svelte';
   import { party } from '../lib/stores/party.svelte.js';
@@ -36,8 +37,11 @@
         {#key track.videoId}<img src={art(track.thumbnail, 160)} alt="" />{/key}
       </button>
       <div class="meta" oncontextmenu={(e) => openMenu(e, trackMenu(track, { inPlayer: true }))} role="group">
-        <span class="title ellipsis">{track.title}</span>
-        <span class="artist ellipsis">{track.artist}</span>
+        <button class="title link-btn ellipsis" onclick={(e) => { e.stopPropagation(); openNowPlaying(); }} title={track.title}>{track.title}</button>
+        {#if track.artist}
+          <button class="artist link-btn ellipsis" onclick={(e) => { e.stopPropagation(); openArtist({ id: track.artistId, name: track.artist }); }}
+                  title="Go to {track.artist}">{track.artist}</button>
+        {:else}<span class="artist ellipsis">{track.artist}</span>{/if}
       </div>
       <button class="icon-btn like" class:on={liked} onclick={() => toggleLike()} aria-pressed={liked} aria-label={liked ? 'Unlike' : 'Like'} title="Like (L)">
         <Icon name="heart" fill={liked} size={19} />

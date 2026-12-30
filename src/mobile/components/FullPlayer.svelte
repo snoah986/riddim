@@ -12,6 +12,7 @@
   import {
     S, nowTrack, isPlaying, standalone, useCloud, togglePlayback, transportStep, toggleShuffle, toggleRepeat, closePlayer,
     openDrawer, downloadCurrent, reconnectNow, setVolume, toggleLyrics, lyricClock, seekLyric, showScreen,
+    openArtist, openAlbum,
   } from '../lib/app.svelte.js';
   import { P, partyActive, voteSkip } from '../lib/party.svelte.js';
   import { swipe } from '../lib/actions.js';
@@ -83,8 +84,13 @@
   <div class="meta">
     <div class="titles">
       <h1 class="ellipsis">{track.title || 'No track playing'}</h1>
-      <p class="ellipsis">{track.artist || (S.token || S.local ? '' : 'Connect your desktop player')}{track.stream === 'preview' ? ' · 30s preview' : ''}</p>
-      {#if S.local || track.album}<small class="ellipsis">{S.local ? (track.album || 'Playing on this phone') : track.album}</small>{/if}
+      <p class="ellipsis">
+        {#if track.artist}<button class="meta-link" onclick={() => openArtist({ id: track.artistId, name: track.artist, thumbnail: track.thumbnail })} title="Go to {track.artist}">{track.artist}</button>{:else}{S.token || S.local ? '' : 'Connect your desktop player'}{/if}{track.stream === 'preview' ? ' · 30s preview' : ''}
+      </p>
+      {#if track.album}
+        <button class="meta-link small ellipsis" onclick={() => openAlbum({ id: track.albumId, title: track.album, artist: track.artist, thumbnail: track.thumbnail })} title="Go to album {track.album}">{track.album}</button>
+      {:else if S.local}
+        <small class="ellipsis">Playing on this phone</small>{/if}
     </div>
     <button class="device" onclick={() => { S.sheet = 'device'; }} aria-haspopup="dialog" aria-label="Choose where songs play">
       <Icon name={S.playTarget === 'desktop' ? 'computer' : 'phone'} size={16} /><span>{S.playTarget === 'desktop' ? 'Computer' : 'This phone'}</span><Icon name="chevronDown" size={14} />
@@ -178,6 +184,9 @@
   h1 { font-size: 24px; font-weight: 750; letter-spacing: -0.025em; font-variation-settings: var(--display); }
   .titles p { color: var(--text-2); font-size: 17px; font-weight: 500; }
   .titles small { color: var(--text-3); font-size: 13px; }
+  .meta-link { display: inline; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; max-width: 100%; text-align: left; vertical-align: bottom; }
+  .meta-link.small { display: block; color: var(--text-3); font-size: 13px; }
+  .meta-link:hover, .meta-link:focus-visible { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; outline: none; }
   .device { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; border-radius: var(--r-pill); background: rgb(var(--accent-rgb) / 0.16); color: var(--accent); font-size: 13px; font-weight: 700; margin-bottom: 4px; }
 
   .dock { padding: 6px 24px 4px; }

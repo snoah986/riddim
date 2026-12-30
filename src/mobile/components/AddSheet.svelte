@@ -3,7 +3,7 @@
   // then your playlists (recent first) with a check where the song already is.
   // Type a new name and tap Create to make a playlist with the song in it.
   import Icon from '../../components/Icon.svelte';
-  import { S, closeSheet } from '../lib/app.svelte.js';
+  import { S, closeSheet, openArtist } from '../lib/app.svelte.js';
   import { P, ownedPlaylists, inPlaylist, togglePlaylist, createWithTrack, queueNext, queueLast, canEditPlaylists } from '../lib/playlists.svelte.js';
 
   const track = $derived(S.sheetTrack);
@@ -30,7 +30,10 @@
   {#if track}
     <div class="song">
       {#if track.thumbnail}<img src={track.thumbnail} alt="" />{/if}
-      <span class="copy"><strong class="ellipsis">{track.title}</strong><small class="ellipsis">{track.artist || ''}</small></span>
+      <span class="copy">
+        <strong class="ellipsis">{track.title}</strong>
+        {#if track.artist}<button class="artist-link ellipsis" onclick={() => { const t = track; closeSheet(); openArtist({ id: t.artistId, name: t.artist, thumbnail: t.thumbnail }); }} title="Go to {track.artist}">{track.artist}</button>{/if}
+      </span>
     </div>
   {/if}
 
@@ -80,6 +83,8 @@
 
 <style>
   .add { display: flex; flex-direction: column; max-height: min(78vh, 640px); }
+  .artist-link { padding: 0; border: 0; background: none; color: var(--text-3); font-size: 13px; text-align: left; max-width: 100%; }
+  .artist-link:hover { color: var(--accent); text-decoration: underline; }
   .song { display: flex; align-items: center; gap: 12px; padding: 2px 12px 10px; }
   .song img { width: 44px; height: 44px; border-radius: 10px; object-fit: cover; }
   .copy { display: grid; min-width: 0; gap: 2px; }

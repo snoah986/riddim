@@ -4,7 +4,7 @@
   import Icon from '../../components/Icon.svelte';
   import Cover from '../components/Cover.svelte';
   import Skeleton from '../components/Skeleton.svelte';
-  import { S, request, getBase, withToken, playList, openPairing, showToast } from '../lib/app.svelte.js';
+  import { S, request, getBase, withToken, playList, openPairing, showToast, openArtist, backDetail } from '../lib/app.svelte.js';
   import { art } from '../../lib/format.js';
   import { CARD_KINDS, renderCard, canvasBlob, cardFileName, bitmapFrom, changeLine, hourLabel, plays } from '../../lib/wrapped/cards.js';
 
@@ -18,7 +18,7 @@
   let loadId = 0;
   const fmt = new Intl.NumberFormat('en-GB');
 
-  function close() { S.drawer = null; }
+  function close() { if (S.drawer === 'wrapped') S.drawer = null; else backDetail(); }
 
   async function load() {
     const id = ++loadId;
@@ -148,14 +148,16 @@
 
       <h2 class="section-title">Top artists</h2>
       {#each data.topArtists as a, i (a.artist)}
-        <div class="row"><span class="rank" class:first={i === 0}>{i + 1}</span><Cover src={a.thumbnail} size={48} radius={24} />
-          <span class="copy"><strong class="ellipsis">{a.artist}</strong><small class="ellipsis">{plays(a.plays)} · {fmt.format(Math.round(a.seconds / 60))} min</small></span></div>
+        <button class="row linkrow" onclick={() => openArtist({ name: a.artist, thumbnail: a.thumbnail })} title="Go to {a.artist}"><span class="rank" class:first={i === 0}>{i + 1}</span><Cover src={a.thumbnail} size={48} radius={24} />
+          <span class="copy"><strong class="ellipsis">{a.artist}</strong><small class="ellipsis">{plays(a.plays)} · {fmt.format(Math.round(a.seconds / 60))} min</small></span></button>
       {/each}
 
       <h2 class="section-title">Top songs</h2>
       {#each songs as t, i (t.videoId)}
-        <button class="row" onclick={() => playList(songs, i)}><span class="rank" class:first={i === 0}>{i + 1}</span><Cover src={t.thumbnail} size={48} />
-          <span class="copy"><strong class="ellipsis">{t.title}</strong><small class="ellipsis">{t.artist} · {plays(t.plays)}</small></span></button>
+        <div class="row">
+          <button class="row-play" onclick={() => playList(songs, i)} aria-label="Play {t.title}"><span class="rank" class:first={i === 0}>{i + 1}</span><Cover src={t.thumbnail} size={48} /><span class="copy"><strong class="ellipsis">{t.title}</strong></span></button>
+          {#if t.artist}<button class="artist-link ellipsis" onclick={() => openArtist({ id: t.artistId, name: t.artist, thumbnail: t.thumbnail })} title="Go to {t.artist}">{t.artist} · {plays(t.plays)}</button>{/if}
+        </div>
       {/each}
 
       <div class="facts">
@@ -206,6 +208,11 @@
   .copy { min-width: 0; display: grid; gap: 2px; }
   .copy strong { font-size: 15px; font-weight: 600; }
   .copy small { color: var(--text-3); font-size: 13px; }
+  .linkrow { color: inherit; }
+  .linkrow:hover strong { color: var(--accent); }
+  .row-play { flex: 1 1 100%; display: flex; align-items: center; gap: 12px; min-width: 0; text-align: left; color: inherit; }
+  .row .artist-link { display: block; margin: -20px 0 0 78px; padding: 0 0 4px; border: 0; background: none; color: var(--text-3); font-size: 13px; text-align: left; max-width: calc(100% - 90px); }
+  .row .artist-link:hover { color: var(--accent); text-decoration: underline; }
   .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 18px; }
   .fact { display: grid; gap: 2px; padding: 14px 16px; border-radius: 20px; min-width: 0; }
   .fact span { color: var(--text-3); font-size: 12.5px; font-weight: 600; }

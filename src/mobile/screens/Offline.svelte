@@ -3,7 +3,8 @@
   import { onMount } from 'svelte';
   import Icon from '../../components/Icon.svelte';
   import Cover from '../components/Cover.svelte';
-  import { S, playSavedPlaylist, playSavedTrack, forgetPairing, installApp, isStandalone, openPairing } from '../lib/app.svelte.js';
+  import { S, playSavedPlaylist, playSavedTrack, forgetPairing, installApp, isStandalone, openPairing, openArtist } from '../lib/app.svelte.js';
+  import { openSavedPlaylist } from '../lib/library.svelte.js';
   import { D, refreshDownloads, queueToggle, queueRetryFailed, queueClear, deleteSavedPlaylist } from '../lib/downloads.svelte.js';
   import { formatBytes } from '../lib/storage.js';
   import { startScanFlow } from '../lib/scan.js';
@@ -64,8 +65,10 @@
         {@const held = item.tracks || []}
         {@const done = held.filter((track) => savedIds.has(track.videoId)).length}
         <div class="row">
-          <Cover src={held[0]?.thumbnail} size={48} />
-          <span class="copy"><strong class="ellipsis">{item.title || 'Playlist'}</strong><small class:pending={!done}>{#if done}<Icon name="check" size={13} stroke={3} />{/if}{done}/{held.length} saved</small></span>
+          <button class="row-open" onclick={() => openSavedPlaylist(item.id)} aria-label="Open {item.title || 'Playlist'}">
+            <Cover src={held[0]?.thumbnail} size={48} />
+            <span class="copy"><strong class="ellipsis">{item.title || 'Playlist'}</strong><small class:pending={!done}>{#if done}<Icon name="check" size={13} stroke={3} />{/if}{done}/{held.length} saved</small></span>
+          </button>
           <button class="act" onclick={() => playSavedPlaylist(item.id, 0)} aria-label="Play playlist"><Icon name="play" size={18} /></button>
           <button class="act" onclick={() => deleteSavedPlaylist(item.id)} aria-label="Delete from this phone"><Icon name="trash" size={18} /></button>
         </div>
@@ -75,8 +78,11 @@
       <p class="head">Songs <b>{loose.length}</b></p>
       {#each loose.slice(0, 100) as track (track.id)}
         <div class="row">
-          <Cover src={track.art || track.thumbnail} size={48} />
-          <span class="copy"><strong class="ellipsis">{track.title || 'Track'}</strong><small class="ellipsis">{track.artist || ''} · {formatBytes(track.size)}</small></span>
+          <button class="row-open" onclick={() => playSavedTrack(track.id)} aria-label="Play {track.title || 'Track'}">
+            <Cover src={track.art || track.thumbnail} size={48} />
+            <span class="copy"><strong class="ellipsis">{track.title || 'Track'}</strong></span>
+          </button>
+          {#if track.artist}<button class="artist-link ellipsis" onclick={() => openArtist({ id: track.artistId, name: track.artist, thumbnail: track.thumbnail })} title="Go to {track.artist}">{track.artist} · {formatBytes(track.size)}</button>{/if}
           <button class="act" onclick={() => playSavedTrack(track.id)} aria-label="Play song"><Icon name="play" size={18} /></button>
         </div>
       {/each}
@@ -112,6 +118,10 @@
   .acts:empty { display: none; }
   .head { display: flex; justify-content: space-between; color: var(--text-3); font-size: 13px; font-weight: 650; margin: 18px 0 4px; text-transform: uppercase; letter-spacing: 0.05em; }
   .row { display: flex; align-items: center; gap: 12px; min-height: 64px; }
+  .row-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; text-align: left; }
+  .row-open .copy small { white-space: normal; }
+  .artist-link { padding: 0; border: 0; background: none; color: var(--text-3); font-size: 13px; text-align: left; max-width: 42%; flex: none; }
+  .artist-link:hover { color: var(--accent); text-decoration: underline; }
   .copy { flex: 1; min-width: 0; display: grid; gap: 2px; }
   .copy strong { font-size: 15px; font-weight: 600; }
   .copy small { color: var(--text-3); font-size: 13px; display: flex; align-items: center; gap: 4px; }

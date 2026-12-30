@@ -11,6 +11,7 @@
   import { playQueue } from '../lib/stores/player.svelte.js';
   import { trackMenu } from '../lib/menus.js';
   import { songMenu } from '../lib/songMenu.js';
+  import { openArtist } from '../lib/nav.js';
 
   const RANGES = [['7', '7 days'], ['30', '30 days'], ['180', '6 months'], ['all', 'All time']];
   let range = $state('30');
@@ -110,7 +111,7 @@
             {#each artists as a, i (a.artist)}
               <li>
                 <span class="rank tnum">{i + 1}</span>
-                <div class="am"><strong class="ellipsis">{a.artist}</strong>
+                <div class="am"><button class="link-btn ellipsis artist-link" onclick={() => openArtist({ name: a.artist })} title="Open {a.artist}">{a.artist}</button>
                   <span class="meter" aria-hidden="true"><span style:width="{(a.plays / topArtistPlays) * 100}%"></span></span></div>
                 <span class="plays tnum">{fmt.format(a.plays)} plays</span>
               </li>
@@ -206,6 +207,7 @@
   .rank { color: var(--text-3); font-size: 13px; font-weight: 700; }
   .am { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
   .am strong { font-size: 14px; }
+  .am .artist-link { font-size: 14px; font-weight: 600; }
   .meter { height: 4px; border-radius: 4px; background: rgb(255 255 255 / 0.07); overflow: hidden; }
   .meter span { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
   .plays { font-size: 12.5px; color: var(--text-3); }

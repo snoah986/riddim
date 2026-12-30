@@ -64,6 +64,9 @@ export const S = $state({
   toast: '',
   toastKey: 0,
   playlist: null,           // { id, title, tracks, offline, status }
+  artist: null,             // { id, name, thumbnail, songs, status }
+  album: null,              // { id, title, artist, thumbnail, tracks, status }
+  artistMixerOpen: false,   // kept out of the way of detail navigation
   lyrics: { for: null, status: 'idle', data: null },
   installable: false,
   stageUrl: '',
@@ -715,8 +718,132 @@ export function showScreen(name) {
   if (name === 'player') { openPlayer(); return; }
   if (!['home', 'search', 'playlists', 'downloads', 'party'].includes(name)) name = 'home';
   closePlayer();
+  detailStack.length = 0;
   S.drawer = null;
   S.screen = name;
+}
+
+// --- artist and album detail views ---------------------------------------------------
+// The phone can open an artist or album from any song or card. The desktop
+// backend resolves these when paired; on the published app the same music
+// search answers for both, so they also work on the phone alone.
+const detailStack = [];
+
+/** Remember the open detail so Back returns to the screen it came from. */
+export function rememberDetail() {
+  const snap = $state.snapshot({ drawer: S.drawer, playlist: S.playlist, artist: S.artist, album: S.album });
+  if (['playlist', 'artist', 'album'].includes(snap.drawer) && (snap.playlist || snap.artist || snap.album)) detailStack.push(snap);
+}
+
+export function backDetail() {
+  const prev = detailStack.pop();
+  if (!prev) { S.drawer = null; return; }
+  S.drawer = prev.drawer;
+  S.playlist = prev.playlist;
+  S.artist = prev.artist;
+  S.album = prev.album;
+}
+
+function cleanSongs(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((s) => s && (s.videoId || s.id) && s.title)
+    .map((s) => ({ ...s, videoId: String(s.videoId || s.id), artist: s.artist || '' }));
+}
+
+export function openArtist({ id = '', name = '', thumbnail = '' } = {}) {
+  const artistName = String(name || '').trim();
+  if (!artistName) return;
+  if (S.drawer === 'artist' && S.artist && S.artist.name.toLowerCase() === artistName.toLowerCase()) return;
+  rememberDetail();
+  closePlayer();
+  S.drawer = 'artist';
+  const view = { id: id || '', name: artistName, thumbnail: thumbnail || '', songs: [], status: 'loading', note: '' };
+  S.artist = view;
+  loadArtistView(S.artist);
+}
+
+async function loadArtistView(view) {
+  try {
+    let songs = [];
+    if (!useCloud() && S.token) {
+      try {
+        const data = await request('/api/artist/resolve?q=' + encodeURIComponent(view.name), { timeout: 25000 });
+        songs = cleanSongs(data && (data.songs || data.tracks));
+        if (data && data.name) view.name = data.name;
+        if (data && data.thumbnail) view.thumbnail = data.thumbnail;
+      } catch { /* fall back to search below */ }
+    }
+    if (!songs.length) {
+      songs = cleanSongs(await searchSongs(view.name, 'youtube'));
+    }
+    if (S.artist !== view) return;
+    view.songs = songs.slice(0, 30);
+    view.status = 'done';
+    if (!view.thumbnail) view.thumbnail = view.songs[0]?.thumbnail || '';
+  } catch {
+    if (S.artist !== view) return;
+    view.status = 'error';
+  }
+}
+
+export function reloadArtist() {
+  const old = S.artist;
+  if (!old) return;
+  S.artist = { ...$state.snapshot(old), songs: [], status: 'loading' };
+  loadArtistView(S.artist);
+}
+
+export function reloadAlbum() {
+  const old = S.album;
+  if (!old) return;
+  S.album = { ...$state.snapshot(old), tracks: [], status: 'loading' };
+  loadAlbumView(S.album);
+}
+
+export function openAlbum({ id = '', title = '', artist = '', thumbnail = '' } = {}) {
+  const albumTitle = String(title || '').trim();
+  if (!albumTitle && !id) return;
+  if (S.drawer === 'album' && S.album && S.album.id === id && S.album.title === albumTitle) return;
+  rememberDetail();
+  closePlayer();
+  S.drawer = 'album';
+  const view = { id: id || '', title: albumTitle || 'Album', artist: artist || '', thumbnail: thumbnail || '', tracks: [], status: 'loading', note: '' };
+  S.album = view;
+  loadAlbumView(S.album);
+}
+
+async function loadAlbumView(view) {
+  try {
+    let tracks = [];
+    if (!useCloud() && S.token) {
+      try {
+        let data = null;
+        if (view.id && /^MPRE[A-Za-z0-9_-]{4,}$/.test(view.id)) data = await request('/api/album/' + encodeURIComponent(view.id), { timeout: 25000 });
+        else data = await request('/api/album/resolve?title=' + encodeURIComponent(view.title) + '&artist=' + encodeURIComponent(view.artist || ''), { timeout: 25000 });
+        tracks = cleanSongs(data && (data.tracks || data.songs));
+        if (data && data.title) view.title = data.title;
+        if (data && data.artist) view.artist = data.artist;
+        if (data && data.thumbnail) view.thumbnail = data.thumbnail;
+      } catch { /* fall back to search below */ }
+    }
+    if (!tracks.length) {
+      const found = cleanSongs(await searchSongs(`${view.title} ${view.artist}`.trim(), 'youtube'));
+      const words = view.title.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+      const near = found.filter((t) => {
+        const album = String(t.album || '').toLowerCase();
+        const song = String(t.title || '').toLowerCase();
+        return album ? words.some((w) => album.includes(w)) : words.some((w) => song.includes(w));
+      });
+      tracks = near.length ? near : found.slice(0, 12);
+    }
+    if (S.album !== view) return;
+    view.tracks = tracks.slice(0, 30);
+    view.status = 'done';
+    if (!view.thumbnail) view.thumbnail = view.tracks[0]?.thumbnail || '';
+  } catch {
+    if (S.album !== view) return;
+    view.status = 'error';
+  }
 }
 export function openPlayer() {
   S.playerOpen = true;

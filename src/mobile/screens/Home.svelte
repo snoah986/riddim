@@ -11,7 +11,7 @@
   import ArtistMixer from '../components/ArtistMixer.svelte';
   import { F, resetFeed, loadMoreFeed, retryFeed, playMix, playTracks, forgetBlend, jumpBackIn } from '../lib/feed.svelte.js';
   import { greeting } from '../../lib/format.js';
-  import { S, request, showScreen, openPairing, playList, playSavedTrack, cacheGet, cachePut, idbAll, useCloud, standalone, accountActive, nowTrack, isPlaying, togglePlayback, isOffline } from '../lib/app.svelte.js';
+  import { S, request, showScreen, openPairing, playList, playSavedTrack, cacheGet, cachePut, idbAll, useCloud, standalone, accountActive, nowTrack, isPlaying, togglePlayback, isOffline, openArtist, openAlbum, openPlayer } from '../lib/app.svelte.js';
   import { openPlaylist, localSummaries, localPlaylists } from '../lib/library.svelte.js';
   import { runSearch } from '../lib/search.svelte.js';
 
@@ -69,7 +69,14 @@
   function openCard(item, items) {
     if (item.type === 'song') playSong(songsOf(items), item);
     else if (item.type === 'playlist') openPlaylist(item.id, item.title);
-    else { showScreen('search'); runSearch(item.type === 'album' && item.subtitle ? `${item.title} ${item.subtitle}` : item.title); }
+    else if (item.type === 'artist') openArtist({ id: item.id, name: item.title, thumbnail: item.thumbnail });
+    else if (item.type === 'album') openAlbum({ id: item.id, title: item.title, artist: item.subtitle || '', thumbnail: item.thumbnail });
+    else { showScreen('search'); runSearch(item.title); }
+  }
+  function goArtist(track) {
+    const id = track.artistId || track.artist_id || '';
+    const name = track.artist || track.subtitle || '';
+    if (name) openArtist({ id, name, thumbnail: track.thumbnail });
   }
 
   async function load() {
@@ -138,11 +145,11 @@
 <div class="m-scroll body">
   {#if track && (track.videoId || track.id)}
     <section class="hero glass playing" aria-label="Now playing">
-      <Cover src={track.thumbnail} size={68} radius={16} />
+      <button class="hero-art" onclick={openPlayer} aria-label="Open the player"><Cover src={track.thumbnail} size={68} radius={16} /></button>
       <div class="hero-copy">
         <span class="kind">{playing ? 'Playing now' : 'Continue where you left off'}</span>
-        <strong class="ellipsis">{track.title || 'Untitled'}</strong>
-        <small class="ellipsis">{track.artist || ''}</small>
+        <button class="hero-title ellipsis" onclick={openPlayer} title={track.title}>{track.title || 'Untitled'}</button>
+        {#if track.artist}<button class="hero-artist ellipsis" onclick={() => goArtist(track)} title="Go to {track.artist}">{track.artist}</button>{/if}
       </div>
       <button class="hero-play" onclick={togglePlayback} aria-label={playing ? 'Pause' : 'Play'}><Icon name={playing ? 'pause' : 'play'} size={23} /></button>
     </section>
@@ -175,7 +182,10 @@
     <h2 class="section-title">Quick picks</h2>
     <div class="shelf">
       {#each picks.slice(0, 12) as track, i (track.videoId || track.id)}
-        <button class="card" onclick={() => playList(picks, i)}><Cover src={track.thumbnail} size={132} radius={18} /><strong class="clamp">{track.title || 'Song'}</strong><small class="ellipsis">{track.artist || ''}</small></button>
+        <div class="card">
+          <button class="card-play" onclick={() => playList(picks, i)} aria-label="Play {track.title || 'Song'}"><Cover src={track.thumbnail} size={132} radius={18} /><strong class="clamp">{track.title || 'Song'}</strong></button>
+          {#if track.artist}<button class="card-artist ellipsis" onclick={() => goArtist(track)} title="Go to {track.artist}">{track.artist}</button>{/if}
+        </div>
       {/each}
     </div>
   {/if}
@@ -187,7 +197,10 @@
         <button class="card" onclick={() => openPlaylist(item.id, item.title)}><Cover src={item.thumbnail} size={132} radius={18} /><strong class="clamp">{item.title}</strong><small class="ellipsis">Playlist</small></button>
       {/each}
       {#each jump.tracks as track, i (track.videoId)}
-        <button class="card" onclick={() => playTracks(jump.tracks, i)}><Cover src={track.thumbnail} size={132} radius={18} /><strong class="clamp">{track.title}</strong><small class="ellipsis">{track.artist || ''}</small></button>
+        <div class="card">
+          <button class="card-play" onclick={() => playTracks(jump.tracks, i)} aria-label="Play {track.title}"><Cover src={track.thumbnail} size={132} radius={18} /><strong class="clamp">{track.title}</strong></button>
+          {#if track.artist}<button class="card-artist ellipsis" onclick={() => goArtist(track)} title="Go to {track.artist}">{track.artist}</button>{/if}
+        </div>
       {/each}
     </div>
   {/if}
@@ -218,10 +231,13 @@
   {#if saved.length}
     <h2 class="section-title">Saved on this phone</h2>
     {#each saved as track (track.id)}
-      <button class="saved" onclick={() => playSavedTrack(track.id)}>
-        <Cover src={track.art || track.thumbnail} size={48} />
-        <span class="copy"><strong class="ellipsis">{track.title || 'Song'}</strong><small class="ellipsis">{track.artist || ''} · on this phone</small></span>
-      </button>
+      <div class="saved">
+        <button class="saved-play" onclick={() => playSavedTrack(track.id)} aria-label="Play {track.title || 'Song'}">
+          <Cover src={track.art || track.thumbnail} size={48} />
+          <span class="copy"><strong class="ellipsis">{track.title || 'Song'}</strong></span>
+        </button>
+        {#if track.artist}<button class="artist-link ellipsis" onclick={() => openArtist({ id: track.artistId, name: track.artist, thumbnail: track.thumbnail })} title="Go to {track.artist}">{track.artist} · on this phone</button>{/if}
+      </div>
     {/each}
   {/if}
   {#each F.sections as section (section.id)}
@@ -231,11 +247,21 @@
         {#each section.items as card (card.id)}<MixTile {card} busy={F.busy === card.id} onplay={() => playMix(card)} />{/each}
       {:else if section.kind === 'tracks'}
         {#each section.items as track (track.videoId || track.id)}
-          <button class="card" onclick={() => playSong(section.items, track)}><Cover src={track.thumbnail} size={132} radius={18} /><strong class="clamp">{track.title}</strong><small class="ellipsis">{track.artist || ''}</small></button>
+          <div class="card">
+            <button class="card-play" onclick={() => playSong(section.items, track)} aria-label="Play {track.title}"><Cover src={track.thumbnail} size={132} radius={18} /><strong class="clamp">{track.title}</strong></button>
+            {#if track.artist}<button class="card-artist ellipsis" onclick={() => goArtist(track)} title="Go to {track.artist}">{track.artist}</button>{/if}
+          </div>
         {/each}
       {:else}
         {#each section.items as item (item.type + ':' + item.id)}
-          <button class="card" class:artist={item.type === 'artist'} onclick={() => openCard(item, section.items)}><Cover src={item.thumbnail} size={132} radius={item.type === 'artist' ? 66 : 18} icon={item.type === 'artist' ? 'user' : 'music'} /><strong class="clamp">{item.title}</strong><small class="ellipsis">{item.subtitle || ''}</small></button>
+          <div class="card" class:artist={item.type === 'artist'}>
+            <button class="card-play" onclick={() => openCard(item, section.items)} aria-label="Open {item.title}"><Cover src={item.thumbnail} size={132} radius={item.type === 'artist' ? 66 : 18} icon={item.type === 'artist' ? 'user' : 'music'} /><strong class="clamp">{item.title}</strong></button>
+            {#if item.type === 'album' && item.subtitle}
+              <button class="card-artist ellipsis" onclick={() => openArtist({ name: item.subtitle })} title="Go to {item.subtitle}">{item.subtitle}</button>
+            {:else if item.subtitle}
+              <small class="ellipsis">{item.subtitle}</small>
+            {/if}
+          </div>
         {/each}
       {/if}
     </div>
@@ -261,6 +287,11 @@
   .hero { display: flex; align-items: center; gap: 14px; padding: 14px; margin-bottom: 12px; border-radius: var(--r-panel); background-color: rgb(255 255 255 / 0.04); box-shadow: var(--shadow-float); }
   .hero-copy { flex: 1; min-width: 0; display: grid; gap: 2px; }
   .hero .kind { font-size: 11px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); }
+  .hero-art { flex: none; border-radius: 16px; }
+  .hero-title { display: block; max-width: 100%; text-align: left; font-size: 18px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; font-variation-settings: var(--display); color: var(--text-1); }
+  .hero-artist { display: block; max-width: 100%; text-align: left; font-size: 13px; color: var(--text-2); padding: 2px 0; }
+  .hero-title:hover, .hero-artist:hover { text-decoration: underline; text-underline-offset: 2px; }
+  .hero-artist:hover { color: var(--accent); }
   .hero strong { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; font-variation-settings: var(--display); }
   .hero small { font-size: 13px; color: var(--text-2); }
   .hero-play { flex: none; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); box-shadow: 0 10px 28px -8px rgb(var(--accent-rgb) / 0.55); transition: transform var(--t-fast) var(--ease-out); }
@@ -275,13 +306,19 @@
   .connect small { color: var(--text-3); font-size: 12.5px; }
   .shelf { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; margin: 0 calc(var(--m-pad) * -1); padding: 0 var(--m-pad) 4px; scrollbar-width: none; scroll-padding: 0 var(--m-pad); }
   .shelf::-webkit-scrollbar { display: none; }
-  .card { flex: none; width: 132px; display: grid; gap: 6px; text-align: left; scroll-snap-align: start; }
-  .card:active { transform: scale(0.97); }
+  .card { flex: none; width: 132px; display: grid; gap: 2px; text-align: left; scroll-snap-align: start; align-content: start; }
+  .card-play { display: grid; gap: 6px; text-align: left; width: 100%; }
+  .card-play:active { transform: scale(0.97); }
+  .card-artist { color: var(--text-3); font-size: 12px; line-height: 1.3; text-align: left; padding: 2px 0; max-width: 100%; }
+  .card-artist:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
   .card strong { font-size: 14px; font-weight: 600; line-height: 1.25; }
-  .card small { color: var(--text-3); font-size: 12px; margin-top: -4px; }
+  .card small { color: var(--text-3); font-size: 12px; }
   .clamp { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .chips.wrap { flex-wrap: wrap; }
-  .saved { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 64px; text-align: left; }
+  .saved { display: grid; grid-template-columns: 1fr; gap: 0; width: 100%; min-height: 64px; text-align: left; align-content: center; }
+  .saved-play { display: flex; align-items: center; gap: 12px; text-align: left; width: 100%; min-height: 56px; }
+  .saved .artist-link { padding-left: 60px; color: var(--text-3); font-size: 13px; text-align: left; max-width: 100%; }
+  .saved .artist-link:hover { color: var(--accent); text-decoration: underline; }
   .copy { min-width: 0; display: grid; gap: 2px; }
   .copy strong { font-size: 15px; font-weight: 600; }
   .copy small { color: var(--text-3); font-size: 13px; }

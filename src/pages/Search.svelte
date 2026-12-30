@@ -92,7 +92,7 @@
             <div class="top-meta">
               <span class="kind">Top result · {top.type}</span>
               <strong class="display ellipsis">{top.title}</strong>
-              {#if top.artist && top.type !== 'artist'}<span class="muted ellipsis">{top.artist}</span>{/if}
+              {#if top.artist && top.type !== 'artist'}<button class="muted link-btn ellipsis" onclick={(e) => { e.stopPropagation(); openArtist({ id: top.artistId, name: top.artist }); }} title="Go to {top.artist}">{top.artist}</button>{/if}
             </div>
             <span class="bigplay"><Icon name="play" size={22} /></span>
           </div>
@@ -121,13 +121,16 @@
           <h3>{label}</h3>
           <div class="cards" class:wrap={search.tab === kind}>
             {#each r[kind] as item (item.id)}
-              <button class="card" onclick={() => openItem(item)}>
+              <div class="card" role="button" tabindex="0" onclick={() => openItem(item)}
+                   onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openItem(item); } }}>
                 <div class="art" class:round={kind === 'artists'}>
                   <img src={art(item.thumbnail, 320)} alt="" loading="lazy" />
                 </div>
                 <span class="ellipsis t">{item.title}</span>
-                {#if item.artist && kind !== 'artists'}<span class="ellipsis s">{item.artist}</span>{/if}
-              </button>
+                {#if item.artist && kind !== 'artists'}
+                  <button class="ellipsis s link-btn" onclick={(e) => { e.stopPropagation(); openArtist({ id: item.artistId, name: item.artist }); }} title="Go to {item.artist}">{item.artist}</button>
+                {/if}
+              </div>
             {/each}
           </div>
         {/if}
@@ -200,7 +203,7 @@
 
   .cards { display: grid; grid-auto-flow: column; grid-auto-columns: calc((100cqi - (var(--cols) - 1) * var(--s5)) / var(--cols)); gap: var(--s5); overflow-x: auto; padding-bottom: var(--s2); scroll-snap-type: x proximity; scrollbar-width: none; }
   .cards.wrap { grid-auto-flow: row; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); overflow: visible; }
-  .card { display: grid; gap: var(--s2); text-align: left; scroll-snap-align: start; }
+  .card { display: grid; gap: var(--s2); text-align: left; scroll-snap-align: start; cursor: pointer; border-radius: var(--r-card); }
   .art { aspect-ratio: 1; border-radius: var(--r-card); overflow: hidden; background: rgb(255 255 255 / 0.05); transition: transform var(--t-page) var(--ease-spring), box-shadow var(--t-page); }
   .art.round { border-radius: 50%; }
   .art img { width: 100%; height: 100%; object-fit: cover; }

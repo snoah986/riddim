@@ -4,6 +4,7 @@
   import Icon from '../../components/Icon.svelte';
   import Cover from '../components/Cover.svelte';
   import { P, partyActive, voteTrack, requestTrack, partySearch, requestsBlocked } from '../lib/party.svelte.js';
+  import { openArtist } from '../lib/app.svelte.js';
 
   let text = $state('');
   const party = $derived(P.party);
@@ -33,7 +34,7 @@
       {@const voted = P.voted.includes(item.videoId)}
       <div class="row">
         <Cover src={item.thumbnail} size={48} />
-        <span class="copy"><strong class="ellipsis">{item.title || 'Untitled'}</strong><small class="ellipsis">by {item.requested_by || 'Guest'}</small></span>
+        <span class="copy"><strong class="ellipsis">{item.title || 'Untitled'}</strong>{#if item.artist}<button class="artist-link ellipsis" onclick={() => openArtist({ id: item.artistId, name: item.artist, thumbnail: item.thumbnail })} title="Go to {item.artist}">{item.artist}</button>{/if}<small class="ellipsis">by {item.requested_by || 'Guest'}</small></span>
         <button class="vote" class:voted disabled={!canVote} onclick={() => voteTrack(item.videoId)} aria-label="Upvote">▲ {item.votes || 0}</button>
       </div>
     {:else}
@@ -53,11 +54,14 @@
     {:else}
       {#each P.results as item (item.videoId)}
         {@const added = P.added.includes(item.videoId)}
-        <button class="row req" class:added disabled={blocked} onclick={() => requestTrack(item.videoId)}>
-          <Cover src={item.thumbnail} size={48} />
-          <span class="copy"><strong class="ellipsis">{item.title}</strong><small class="ellipsis">{item.artist || ''}</small></span>
-          <Icon name={added ? 'check' : 'plus'} size={19} />
-        </button>
+        <div class="row req" class:added>
+          <button class="req-tap" disabled={blocked} onclick={() => requestTrack(item.videoId)} aria-label="Request {item.title}">
+            <Cover src={item.thumbnail} size={48} />
+            <span class="copy"><strong class="ellipsis">{item.title}</strong></span>
+          </button>
+          {#if item.artist}<button class="artist-link ellipsis" onclick={() => openArtist({ id: item.artistId, name: item.artist, thumbnail: item.thumbnail })} title="Go to {item.artist}">{item.artist}</button>{/if}
+          <button class="req-add" disabled={blocked} onclick={() => requestTrack(item.videoId)} aria-label={added ? 'Requested' : 'Request song'}><Icon name={added ? 'check' : 'plus'} size={19} /></button>
+        </div>
       {/each}
     {/if}
   {/if}
@@ -70,16 +74,24 @@
   .ring { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; margin-bottom: 4px; font-weight: 750; font-size: 14px; color: var(--accent);
     background: conic-gradient(var(--accent) calc(var(--cd) / 30 * 100%), var(--glass-strong) 0); -webkit-mask: radial-gradient(circle, transparent 15px, #000 16px); mask: radial-gradient(circle, transparent 15px, #000 16px); }
   .ring.idle { background: var(--glass-strong); }
-  .row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 64px; text-align: left; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; width: 100%; min-height: 64px; text-align: left; }
   .copy { flex: 1; min-width: 0; display: grid; gap: 2px; }
+  .copy .artist-link { display: inline-block; margin: 0; }
   .copy strong { font-size: 15px; font-weight: 600; }
   .copy small { color: var(--text-3); font-size: 13px; }
   .vote { min-width: 56px; height: 36px; padding: 0 12px; border-radius: var(--r-pill); background: var(--glass); border: 1px solid var(--glass-line); font-weight: 700; font-size: 13px; color: var(--text-2); }
   .vote.voted { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
   .vote:disabled { opacity: 0.4; }
-  .req { color: var(--text-2); }
+  .req { color: var(--text-2); gap: 8px; }
   .req.added { color: var(--accent); }
-  .req:disabled { opacity: 0.45; }
+  .req-tap { flex: 1 1 55%; display: flex; align-items: center; gap: 12px; min-width: 0; text-align: left; color: inherit; }
+  .req-tap:disabled { opacity: 0.45; }
+  .req-add { display: grid; place-items: center; width: 40px; height: 44px; color: inherit; flex: none; }
+  .req-add:disabled { opacity: 0.45; }
+  .artist-link { flex: 1 1 100%; order: 3; display: block; margin: -22px 0 0 60px; padding: 0; border: 0; background: none; color: var(--text-3); font-size: 13px; font-weight: 600; max-width: calc(100% - 100px); text-align: left; }
+  .artist-link:hover { color: var(--accent); text-decoration: underline; }
+  .row > .cover { flex: none; }
+  .copy .artist-link { margin: 0; order: initial; max-width: 100%; font-weight: 500; }
   .field { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 16px; border-radius: var(--r-pill); color: var(--text-3); }
   .field input { flex: 1; min-width: 0; height: 100%; background: none; border: 0; outline: 0; color: var(--text-1); font: inherit; font-size: 16px; }
   .opt { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 4px 4px; font-size: 14px; color: var(--text-2); }

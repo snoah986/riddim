@@ -5,6 +5,7 @@
   import { get, del, post } from '../lib/api.js';
   import { art, bytes, toTrack } from '../lib/format.js';
   import { playQueue, current, player } from '../lib/stores/player.svelte.js';
+  import { openArtist, openAlbum } from '../lib/nav.js';
   import { openMenu, toast } from '../lib/stores/ui.svelte.js';
   import { trackMenu } from '../lib/menus.js';
   import { openSettings } from '../lib/stores/settings.svelte.js';
@@ -112,7 +113,10 @@
             {#if t.thumbnail}<img src={art(t.thumbnail, 96)} alt="" loading="lazy" />{/if}
             <span class="ov"><Icon name={playingId === t.videoId && player.playing ? 'pause' : 'play'} size={16} /></span>
           </button>
-          <div class="meta"><strong class="ellipsis">{t.title || t.videoId}</strong><span class="ellipsis">{t.artist}{#if t.album} · {t.album}{/if}</span></div>
+          <div class="meta">
+            <button class="title link-btn ellipsis" onclick={() => play(i)} title="Play {t.title || t.videoId}">{t.title || t.videoId}</button>
+            <span class="sub ellipsis">{#if t.artist}<button class="link-btn ellipsis" onclick={() => openArtist({ id: t.artistId, name: t.artist })} title="Go to {t.artist}">{t.artist}</button>{/if}{#if t.album}<span> · </span><button class="link-btn ellipsis" onclick={() => openAlbum({ id: t.albumId, title: t.album, artist: t.artist })} title="Go to album {t.album}">{t.album}</button>{/if}</span>
+          </div>
           <span class="fmt">{t.format || t.container || '—'}</span>
           <span class="size tnum">{bytes(t.bytes)}</span>
           <span class="date">{when(t.savedAt)}</span>
@@ -153,7 +157,9 @@
   .ov { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(0 0 0 / 0.45); opacity: 0; transition: opacity var(--t-fast); }
   li:hover .ov, li.playing .ov { opacity: 1; }
   .meta { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
-  .meta strong { font-size: 14px; }
+  .meta strong, .meta .title { font-size: 14px; }
+  .meta .sub { display: flex; align-items: baseline; gap: 2px; min-width: 0; font-size: 12.5px; color: var(--text-2); }
+  .meta .sub .link-btn { font-size: inherit; color: inherit; display: inline-block; }
   .meta span { font-size: 12.5px; color: var(--text-2); }
   .fmt { justify-self: start; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; padding: 3px 8px; border-radius: 999px; background: rgb(var(--accent-rgb) / 0.16); color: var(--text-1); }
   .size, .date { font-size: 12.5px; color: var(--text-3); }

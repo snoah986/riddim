@@ -5,7 +5,7 @@
   import Cover from '../components/Cover.svelte';
   import TrackRow from '../components/TrackRow.svelte';
   import Skeleton from '../components/Skeleton.svelte';
-  import { S, playList, playSavedPlaylist, shuffledCopy, accountActive } from '../lib/app.svelte.js';
+  import { S, playList, playSavedPlaylist, shuffledCopy, accountActive, backDetail, openArtist } from '../lib/app.svelte.js';
   import { openPlaylist } from '../lib/library.svelte.js';
   import { D, savePlaylistOffline } from '../lib/downloads.svelte.js';
   import { moveInOpen, removeFromOpen } from '../lib/playlists.svelte.js';
@@ -56,7 +56,7 @@
     return 0;
   }
 
-  function close() { S.drawer = null; }
+  function close() { backDetail(); }
   function playAll() {
     if (offline) playSavedPlaylist(pl.id, 0);
     else playList(tracks, 0);
@@ -107,7 +107,10 @@
              style:transform={drag?.from === i ? `translateY(${drag.dy}px)` : `translateY(${shift(i)}px)`}>
           <button class="minus" onclick={() => removeFromOpen(item)} aria-label="Remove {item.title}"><Icon name="close" size={16} stroke={2.4} /></button>
           {#if item.thumbnail}<img src={item.thumbnail} alt="" />{/if}
-          <span class="copy"><strong class="ellipsis">{item.title}</strong><small class="ellipsis">{item.artist || ''}{#if isExtra(item)} · Riddim only{/if}</small></span>
+          <span class="copy">
+            <strong class="ellipsis">{item.title}</strong>
+            <small class="ellipsis">{#if item.artist}<button class="artist-link" onclick={(e) => { e.stopPropagation(); openArtist({ id: item.artistId, name: item.artist, thumbnail: item.thumbnail }); }} title="Go to {item.artist}">{item.artist}</button>{/if}{#if isExtra(item)} · Riddim only{/if}</small>
+          </span>
           <span class="handle" role="button" tabindex="-1" aria-label="Drag to reorder"
                 onpointerdown={(e) => dragStart(e, i)} onpointermove={dragMove} onpointerup={dragEnd} onpointercancel={dragEnd}>
             <Icon name="grip" size={22} />
@@ -117,7 +120,7 @@
     {:else}
       {#each tracks as item (keyOf(item))}
         <TrackRow {item} list={tracks} {offline} download={!offline} saved={savedIds.has(item.videoId || item.id)} onplay={offline ? playSaved : undefined}
-                  sub={isExtra(item) ? `SC · ${item.artist || ''} · Riddim only` : undefined} />
+                  riddimOnly={isExtra(item)} />
       {/each}
     {/if}
   </div>
@@ -149,4 +152,5 @@
   }
   .minus:active { transform: scale(0.9); }
   .handle { width: 48px; height: 52px; display: grid; place-items: center; color: var(--text-3); touch-action: none; flex: none; }
+  .artist-link { display: inline; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-decoration-color: rgb(255 255 255 / 0.25); text-underline-offset: 2px; }
 </style>

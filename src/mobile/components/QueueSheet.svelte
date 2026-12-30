@@ -4,7 +4,7 @@
   // scrolls at its edges), ⤒ plays it next, ✕ drops it, tap a row to play it.
   import Icon from '../../components/Icon.svelte';
   import Cover from './Cover.svelte';
-  import { S, editQueue, playQueueItem, suppressClicks, stopRadio } from '../lib/app.svelte.js';
+  import { S, editQueue, playQueueItem, suppressClicks, stopRadio, openArtist } from '../lib/app.svelte.js';
 
   const items = $derived(S.local ? S.localQueue : (S.rs.queue || []));
   const playingId = $derived(String((S.local || S.rs.current_track || {}).videoId || (S.local || S.rs.current_track || {}).id || ''));
@@ -98,10 +98,14 @@
           style:transform={drag ? `translateY(${drag.from === index ? drag.dy : shiftFor(index)}px)` : undefined}
         >
           <button class="grip" onpointerdown={(e) => startDrag(e, index)} aria-label="Move song"><Icon name="grip" size={22} /></button>
-          <button class="tap" onclick={() => playQueueItem(items, index)}>
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div class="tap" role="button" tabindex="0" onclick={() => playQueueItem(items, index)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); playQueueItem(items, index); } }}>
             <Cover src={item.thumbnail} size={52} radius={10} />
-            <span class="copy"><strong class="ellipsis">{item.title || 'Untitled'}</strong><small class="ellipsis">{item.artist || ''}</small></span>
-          </button>
+            <span class="copy">
+              <strong class="ellipsis">{item.title || 'Untitled'}</strong>
+              <small class="ellipsis">{#if item.artist}<button class="artist-link" onclick={(e) => { e.stopPropagation(); openArtist({ id: item.artistId, name: item.artist, thumbnail: item.thumbnail }); }} title="Go to {item.artist}">{item.artist}</button>{/if}</small>
+            </span>
+          </div>
           {#if index > playingIndex + 1}
             <button class="act" onclick={(e) => { e.stopPropagation(); playNext(index); }} aria-label="Play next"><Icon name="toTop" size={20} /></button>
           {/if}
@@ -135,8 +139,10 @@
   .qrow.current strong { color: var(--accent); }
   .qrow.lifted { position: relative; z-index: 2; transition: none; background: var(--glass-hover); box-shadow: var(--shadow-float); }
   .grip { display: grid; place-items: center; width: 48px; height: 64px; color: var(--text-2); touch-action: none; }
-  .tap { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; text-align: left; height: 100%; }
+  .tap { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; text-align: left; height: 100%; cursor: pointer; }
   .copy { min-width: 0; display: grid; gap: 2px; }
+  .artist-link { display: inline; padding: 0; border: 0; background: none; color: var(--text-3); font: inherit; font-size: 14px; max-width: 100%; vertical-align: bottom; }
+  .artist-link:hover { color: var(--accent); text-decoration: underline; }
   strong { font-size: 16px; font-weight: 600; }
   small { color: var(--text-3); font-size: 14px; }
   .act { display: grid; place-items: center; width: 46px; height: 52px; color: var(--text-2); flex: none; }

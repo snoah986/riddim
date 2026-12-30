@@ -12,6 +12,7 @@
   import { art } from '../lib/format.js';
   import { songMenu } from '../lib/songMenu.js';
   import { toast } from '../lib/stores/ui.svelte.js';
+  import { openArtist } from '../lib/nav.js';
 
   // Rules for a new room (the backend's defaults, editable before starting).
   let setup = $state({ require_approval: false, guest_quota: 3 });
@@ -144,6 +145,7 @@
         <h3>Party queue</h3>
         {#if s.active_track?.title}
           <div class="playing"><Icon name="music" size={14} /> Now: <strong class="ellipsis">{s.active_track.title}</strong>
+            {#if s.active_track.artist}<button class="link-btn ellipsis now-artist" onclick={() => openArtist({ id: s.active_track.artistId, name: s.active_track.artist })} title="Go to {s.active_track.artist}">{s.active_track.artist}</button>{/if}
             {#if s.skip_votes}<span class="skip">{s.skip_votes}/{s.skip_threshold} want to skip</span>{/if}
           </div>
         {/if}
@@ -153,7 +155,7 @@
               <li use:songMenu={e}>
                 <span class="n tnum">{i + 1}</span>
                 <span class="art">{#if e.thumbnail}<img src={art(e.thumbnail, 96)} alt="" loading="lazy" />{/if}</span>
-                <div class="meta"><strong class="ellipsis">{e.title}</strong><span class="ellipsis">{e.artist} · <b>{e.requested_by}</b></span></div>
+                <div class="meta"><strong class="ellipsis">{e.title}</strong><span class="ellipsis">{#if e.artist}<button class="link-btn ellipsis" onclick={() => openArtist({ id: e.artistId, name: e.artist })} title="Go to {e.artist}">{e.artist}</button>{/if} · <b>{e.requested_by}</b></span></div>
                 <span class="votes" class:has={e.votes > 0} title="{e.votes} vote{e.votes === 1 ? '' : 's'}"><Icon name="heart" size={13} fill={e.votes > 0} />{e.votes}</span>
               </li>
             {/each}
@@ -271,6 +273,10 @@
   .meta strong { font-size: 13.5px; }
   .meta span { font-size: 12px; color: var(--text-2); }
   .meta b { color: var(--accent); font-weight: 600; }
+  .meta .link-btn { display: inline; font-size: inherit; color: inherit; max-width: 100%; }
+  .meta .link-btn:hover { color: var(--accent); }
+  .now-artist { font-size: 12px; color: var(--text-3); flex: none; max-width: 140px; }
+  .now-artist:hover { color: var(--accent); }
   .votes { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-weight: 700; color: var(--text-3); }
   .votes.has { color: var(--accent); }
 

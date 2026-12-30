@@ -16,6 +16,7 @@
   import { menu, openMenu } from '../lib/stores/ui.svelte.js';
   import { trackMenu } from '../lib/menus.js';
   import { art } from '../lib/format.js';
+  import { openArtist, openAlbum } from '../lib/nav.js';
   import {
     np, closeNowPlaying, toggleTheatre, cycleLayout, toggleFullscreen, fullscreen, exitFullscreen, toggleTheatreQueue,
   } from '../lib/stores/nowplaying.svelte.js';
@@ -150,7 +151,7 @@
           </div>
           <div class="meta">
             <h1 class="display ellipsis" title={track.title}>{track.title}</h1>
-            <p class="ellipsis">{track.artist}{#if track.album}<span class="dot">·</span>{track.album}{/if}</p>
+            <p class="ellipsis">{#if track.artist}<button class="link-btn ellipsis" onclick={() => openArtist({ id: track.artistId, name: track.artist })} title="Go to {track.artist}">{track.artist}</button>{/if}{#if track.album}<span class="dot">·</span><button class="link-btn ellipsis" onclick={() => openAlbum({ id: track.albumId, title: track.album, artist: track.artist })} title="Go to album {track.album}">{track.album}</button>{/if}</p>
           </div>
         </div>
         <div class="lyr-col"><LyricsPanel size="stage" /></div>
@@ -162,7 +163,7 @@
           <CoverVideo {track} size={1200} />
         </div>
         <h1 class="display ellipsis">{track.title}</h1>
-        <p class="ellipsis">{track.artist}</p>
+        <p class="ellipsis">{#if track.artist}<button class="link-btn ellipsis" onclick={() => openArtist({ id: track.artistId, name: track.artist })} title="Go to {track.artist}">{track.artist}</button>{/if}</p>
       </section>
     {/if}
   {/if}
@@ -188,7 +189,7 @@
           <div class="cover small">{#key track.videoId}<img src={art(track.thumbnail, 240)} alt="" />{/key}</div>
           <div class="mini-meta">
             <strong class="display ellipsis">{track.title}</strong>
-            <span class="ellipsis">{track.artist}</span>
+            {#if track.artist}<button class="link-btn ellipsis" onclick={() => openArtist({ id: track.artistId, name: track.artist })} title="Go to {track.artist}">{track.artist}</button>{/if}
           </div>
         </div>
       {/if}

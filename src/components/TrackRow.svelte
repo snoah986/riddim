@@ -6,6 +6,7 @@
   import { openMenu } from '../lib/stores/ui.svelte.js';
   import { trackMenu } from '../lib/menus.js';
   import { art, clock } from '../lib/format.js';
+  import { openArtist, openAlbum } from '../lib/nav.js';
 
   // onplay: double-click / play button. Rows never start playback on a single click.
   // quick: hover overlay with Add to playlist / Play next / Add to queue.
@@ -68,10 +69,16 @@
   </div>
   {#if track.thumbnail}<img class="thumb" src={art(track.thumbnail, 96)} alt="" loading="lazy" decoding="async" />{/if}
   <div class="meta">
-    <span class="title ellipsis">{track.title}</span>
-    <span class="artist ellipsis">{track.artist}</span>
+    <button class="title link-btn ellipsis" onclick={play} ondblclick={(e) => e.stopPropagation()} title={track.title}>{track.title}</button>
+    {#if track.artist}
+      <button class="artist link-btn ellipsis" onclick={(e) => { e.stopPropagation(); openArtist({ id: track.artistId, name: track.artist }); }}
+              ondblclick={(e) => e.stopPropagation()} title="Go to {track.artist}">{track.artist}</button>
+    {/if}
   </div>
-  {#if showAlbum && !compact}<span class="album ellipsis">{track.album}</span>{/if}
+  {#if showAlbum && !compact && track.album}
+    <button class="album link-btn ellipsis" onclick={(e) => { e.stopPropagation(); openAlbum({ id: track.albumId, title: track.album, artist: track.artist }); }}
+            ondblclick={(e) => e.stopPropagation()} title="Go to album {track.album}">{track.album}</button>
+  {/if}
   {#if liked}<span class="liked"><Icon name="heart" fill size={15} /></span>{/if}
   <span class="dur tnum">{track.duration ? clock(track.duration) : ''}</span>
   {#if quick}

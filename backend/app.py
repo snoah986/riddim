@@ -78,6 +78,7 @@ try:
     from .remote_access import RemoteAccess
     from .registry import DeviceRegistry
     from .updater import Updater, wait_for_predecessor, watch_shell
+    from .search_rank import rank_named, rank_songs
 except ImportError:
     from matcher import backfill_listens, ingest_track
     from providers.soundcloud import SoundCloudProvider, SoundCloudNotPlayable
@@ -89,6 +90,7 @@ except ImportError:
     from remote_access import RemoteAccess
     from registry import DeviceRegistry
     from updater import Updater, wait_for_predecessor, watch_shell
+    from search_rank import rank_named, rank_songs
 
 
 app = Flask(__name__)
@@ -1743,10 +1745,21 @@ def search():
         items = [item for item in items if item and not (item["type"] == "artist" and not item["id"])
                 and not (item["type"] == "song" and normalize_track(item) is None)]
         scores = search_preference_scores()
-        items = [item for _, item in sorted(
-            enumerate(items),
-            key=lambda pair: (-search_preference_score(pair[1], scores), pair[0]),
-        )]
+        # Listening history is only a small tie-breaker: the exact song and
+        # artist must still come first, like YouTube and Spotify.
+        preference_bonus = lambda item: min(search_preference_score(item, scores), 12) * 0.5
+        if filter_name == "songs":
+            items = rank_songs(query, items, bonus=preference_bonus)
+        elif filter_name in ("artists", "albums", "playlists"):
+            items = rank_named(query, items)
+        else:
+            by_type = {kind: [item for item in items if item.get("type") == kind]
+                       for kind in ("song", "artist", "album", "playlist")}
+            items = (rank_songs(query, by_type["song"], bonus=preference_bonus)
+                     + rank_named(query, by_type["artist"])
+                     + rank_named(query, by_type["album"])
+                     + rank_named(query, by_type["playlist"])
+                     + [item for item in items if item.get("type") not in by_type])
         payload = {"query": query, "results": items, "route": route,
                    "songs": [item for item in items if item["type"] == "song"],
                    "artists": [item for item in items if item["type"] == "artist"],
@@ -4136,7 +4149,11 @@ def soundcloud_search():
     if hit and time.time() - hit[0] < SEARCH_CACHE_TTL:
         return jsonify(hit[1])
     try:
-        songs = SoundCloudProvider().search_songs(query, limit)
+        # Ask for extra tracks so the same song/artist ranking can choose the
+        # best matches before cutting the list to the requested limit.
+        pool_limit = min(max(limit * 2, 30), 60)
+        songs = SoundCloudProvider().search_songs(query, pool_limit)
+        songs = rank_songs(query, songs, limit=limit)
         payload = {"source": "soundcloud", "configured": True,
                    "songs": songs, "results": songs, "tracks": songs}
         with SOUNDCLOUD_SEARCH_LOCK:

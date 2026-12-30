@@ -9,6 +9,7 @@
   import { trackMenu } from '../lib/menus.js';
   import { lineAt } from '../lib/lyrics.js';
   import { art } from '../lib/format.js';
+  import { openArtist, openAlbum } from '../lib/nav.js';
 
   const track = $derived(current());
   const nextUp = $derived(player.queue[player.index + 1] || null);
@@ -38,7 +39,7 @@
       {#key track.videoId}<img src={art(track.thumbnail, 720)} alt="" />{/key}
     </div>
     <h3 class="display">{track.title}</h3>
-    <p class="sub">{track.artist}{#if track.album}<br /><span>{track.album}</span>{/if}</p>
+    <p class="sub">{#if track.artist}<button class="link-btn ellipsis" onclick={() => openArtist({ id: track.artistId, name: track.artist })} title="Go to {track.artist}">{track.artist}</button>{/if}{#if track.album}<br /><button class="link-btn ellipsis" onclick={() => openAlbum({ id: track.albumId, title: track.album, artist: track.artist })} title="Go to album {track.album}">{track.album}</button>{/if}</p>
     {#if sung}{#key sung}<p class="sung">“{sung}”</p>{/key}{/if}
     <div class="btns">
       <button class="btn-pill btn-glass" onclick={() => openNowPlaying()}>Full screen <kbd>F</kbd></button>

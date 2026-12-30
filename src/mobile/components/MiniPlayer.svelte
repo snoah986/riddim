@@ -4,7 +4,7 @@
   // up does the same.
   import Icon from '../../components/Icon.svelte';
   import Cover from './Cover.svelte';
-  import { S, nowTrack, isPlaying, togglePlayback, openPlayer, transportStep, toggleShuffle, toggleRepeat } from '../lib/app.svelte.js';
+  import { S, nowTrack, isPlaying, togglePlayback, openPlayer, transportStep, toggleShuffle, toggleRepeat, openArtist } from '../lib/app.svelte.js';
   import { swipe } from '../lib/actions.js';
 
   const track = $derived(nowTrack());
@@ -22,7 +22,10 @@
     use:swipe={{ onmove: (dy) => { lift = Math.max(-80, dy); }, onend: (dy, v) => { lift = 0; if (dy < -40 || v < -0.4) openPlayer(); } }}
   >
     <Cover src={track.thumbnail} size={44} radius={12} />
-    <span class="copy"><strong class="ellipsis">{track.title || 'Untitled'}</strong><small class="ellipsis">{track.artist || ''}</small></span>
+    <span class="copy">
+      <strong class="ellipsis">{track.title || 'Untitled'}</strong>
+      {#if track.artist}<button class="artist-link ellipsis" onclick={(e) => { e.stopPropagation(); openArtist({ id: track.artistId, name: track.artist, thumbnail: track.thumbnail }); }} title="Go to {track.artist}">{track.artist}</button>{/if}
+    </span>
     <div class="controls" data-no-swipe>
       <button class="ctl only-wide" class:on={!!S.rs.shuffle} onclick={(e) => { e.stopPropagation(); toggleShuffle(); }} aria-label="Shuffle" data-no-swipe><Icon name="shuffle" size={17} /></button>
       <button class="ctl" onclick={(e) => { e.stopPropagation(); transportStep(-1); }} aria-label="Previous" data-no-swipe><Icon name="prev" size={20} /></button>
@@ -48,6 +51,8 @@
   .copy { flex: 1; min-width: 0; display: grid; gap: 1px; padding-right: 4px; }
   strong { font-size: 14.5px; font-weight: 650; }
   small { color: var(--text-2); font-size: 12.5px; }
+  .artist-link { max-width: 100%; text-align: left; padding: 0; border: 0; background: none; color: var(--text-2); font-size: 12.5px; vertical-align: bottom; }
+  .artist-link:hover { color: var(--accent); text-decoration: underline; }
   .controls { display: flex; align-items: center; gap: 2px; flex: none; }
   .ctl { display: grid; place-items: center; width: 38px; height: 48px; border-radius: 50%; color: var(--text-2); flex: none; }
   .ctl:active { background: var(--glass-hover); }

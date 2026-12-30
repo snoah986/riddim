@@ -351,6 +351,7 @@
           onopen={() => openItem(item)}
           onplay={item.kind === 'download' ? () => playQueue([item.track], 0) : () => playItem(item)}
           track={item.kind === 'download' ? item.track : null}
+          onartist={item.kind === 'download' && item.track?.artist ? () => openArtist({ id: item.track.artistId, name: item.track.artist }) : item.kind === 'album' && item.artist ? () => openArtist({ name: item.artist }) : null}
           menu={() => cardMenu(item)} />
       {/each}
     </div>
